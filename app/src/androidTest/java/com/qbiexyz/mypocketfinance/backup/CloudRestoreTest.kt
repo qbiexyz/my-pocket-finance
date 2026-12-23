@@ -141,7 +141,8 @@ class CloudRestoreTest {
         val first = manager.backupNow()
         manager.enableDaily()
         val quotes = CloseHistory("2026-12-21",
-            prices = listOf(OfficialClose("0050", "2026-12-21", 8200L, CloseMarket.TWSE)))
+            prices = listOf(OfficialClose("0050", "2026-12-21", 8200L, CloseMarket.TWSE)),
+            coverage = listOf(CloseCoverage("0050", "2026-12-21", "2026-12-21")))
         val snapshot = repository.snapshot()
         val updated = snapshot.copy(closeHistory = quotes)
         assertEquals(BackupContent.of(snapshot).ledger, BackupContent.of(updated).ledger)

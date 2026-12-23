@@ -1,0 +1,230 @@
+{
+  "schemaVersion": 1,
+  "exportedAt": "2026-10-14T00:00:00Z",
+  "accounts": [
+    {
+      "id": "demo-cash",
+      "name": "試用・現金",
+      "kind": "CASH",
+      "openingMinor": 300000
+    },
+    {
+      "id": "demo-bank",
+      "name": "試用・銀行",
+      "kind": "BANK",
+      "openingMinor": 2000000
+    },
+    {
+      "id": "demo-card",
+      "name": "試用・信用卡",
+      "kind": "CREDIT",
+      "openingMinor": 150000
+    }
+  ],
+  "categories": [
+    {
+      "id": "demo-meal",
+      "major": "飲食",
+      "minor": "餐食"
+    },
+    {
+      "id": "demo-drink",
+      "major": "飲食",
+      "minor": "飲料"
+    },
+    {
+      "id": "demo-transit",
+      "major": "交通",
+      "minor": "大眾運輸"
+    },
+    {
+      "id": "demo-home",
+      "major": "家用",
+      "minor": "日用品"
+    },
+    {
+      "id": "demo-play",
+      "major": "休閒",
+      "minor": "娛樂"
+    },
+    {
+      "id": "demo-sub",
+      "major": "訂閱",
+      "minor": "軟體"
+    }
+  ],
+  "transactions": [
+    {
+      "id": "demo-tx-01",
+      "date": "2026-10-01",
+      "type": "INCOME",
+      "title": "試用薪資",
+      "amountMinor": 4200000,
+      "fromAccountId": null,
+      "toAccountId": "demo-bank",
+      "categoryId": null,
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-02",
+      "date": "2026-10-02",
+      "type": "TRANSFER",
+      "title": "試用領現金",
+      "amountMinor": 300000,
+      "fromAccountId": "demo-bank",
+      "toAccountId": "demo-cash",
+      "categoryId": null,
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-03",
+      "date": "2026-10-03",
+      "type": "EXPENSE",
+      "title": "午餐",
+      "amountMinor": 12000,
+      "fromAccountId": "demo-cash",
+      "toAccountId": null,
+      "categoryId": "demo-meal",
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-04",
+      "date": "2026-10-04",
+      "type": "EXPENSE",
+      "title": "咖啡",
+      "amountMinor": 6500,
+      "fromAccountId": "demo-card",
+      "toAccountId": null,
+      "categoryId": "demo-drink",
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-05",
+      "date": "2026-10-05",
+      "type": "EXPENSE",
+      "title": "交通月票",
+      "amountMinor": 120000,
+      "fromAccountId": "demo-card",
+      "toAccountId": null,
+      "categoryId": "demo-transit",
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-06",
+      "date": "2026-10-06",
+      "type": "EXPENSE",
+      "title": "生活用品",
+      "amountMinor": 86000,
+      "fromAccountId": "demo-card",
+      "toAccountId": null,
+      "categoryId": "demo-home",
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-07",
+      "date": "2026-10-07",
+      "type": "EXPENSE",
+      "title": "軟體訂閱",
+      "amountMinor": 39000,
+      "fromAccountId": "demo-card",
+      "toAccountId": null,
+      "categoryId": "demo-sub",
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-08",
+      "date": "2026-10-08",
+      "type": "REPAYMENT",
+      "title": "試用信用卡還款",
+      "amountMinor": 150000,
+      "fromAccountId": "demo-bank",
+      "toAccountId": "demo-card",
+      "categoryId": null,
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-09",
+      "date": "2026-10-10",
+      "type": "EXPENSE",
+      "title": "週末電影",
+      "amountMinor": 32000,
+      "fromAccountId": "demo-cash",
+      "toAccountId": null,
+      "categoryId": "demo-play",
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-10",
+      "date": "2026-10-12",
+      "type": "INCOME",
+      "title": "試用零星收入",
+      "amountMinor": 150000,
+      "fromAccountId": null,
+      "toAccountId": "demo-bank",
+      "categoryId": null,
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-11",
+      "date": "2026-10-13",
+      "type": "EXPENSE",
+      "title": "晚餐",
+      "amountMinor": 18000,
+      "fromAccountId": "demo-cash",
+      "toAccountId": null,
+      "categoryId": "demo-meal",
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    },
+    {
+      "id": "demo-tx-12",
+      "date": "2026-09-25",
+      "type": "EXPENSE",
+      "title": "上月餐費",
+      "amountMinor": 23000,
+      "fromAccountId": "demo-cash",
+      "toAccountId": null,
+      "categoryId": "demo-meal",
+      "note": "虛構試用資料",
+      "createdAt": "2026-10-14T00:00:00Z",
+      "updatedAt": "2026-10-14T00:00:00Z"
+    }
+  ],
+  "favorites": [
+    {
+      "id": "demo-fav-coffee",
+      "title": "咖啡",
+      "amountMinor": 6500,
+      "fromAccountId": "demo-card",
+      "categoryId": "demo-drink"
+    },
+    {
+      "id": "demo-fav-lunch",
+      "title": "午餐",
+      "amountMinor": 12000,
+      "fromAccountId": "demo-cash",
+      "categoryId": "demo-meal"
+    }
+  ]
+}

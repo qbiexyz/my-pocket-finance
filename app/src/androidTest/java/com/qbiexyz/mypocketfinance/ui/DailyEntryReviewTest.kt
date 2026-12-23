@@ -1,0 +1,262 @@
+package com.qbiexyz.mypocketfinance.ui
+
+import android.content.Context
+import androidx.compose.runtime.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import com.qbiexyz.mypocketfinance.core.*
+import com.qbiexyz.mypocketfinance.data.FinancePreferences
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.time.LocalDate
+import java.time.YearMonth
+
+/** Synthetic data, no Room writes. Seed the FX cache so corrections need no network. */
+class DailyEntryReviewTest {
+    @get:Rule val compose = createComposeRule()
+    private val date = today()
+    private val base = LedgerSnapshot(
+        accounts = listOf(
+            Account("test-card", "玉山信用卡", AccountKind.CREDIT),
+            Account("test-other", "測試海外卡", AccountKind.CREDIT),
+            Account("test-bank", "測試銀行", AccountKind.BANK),
+            Account("test-cash", "現金", AccountKind.CASH),
+            Account("test-archived", "停用帳戶", AccountKind.CASH, archived = true)
+        ),
+        categories = listOf(Category("test-food", "飲食", "測試餐點")),
+        planning = PlanningData(cardSetup = CardBillingSetup("test-card", "test-bank", 15, 25)),
+        quickNames = (1..20).map { "測試品項$it" }
+    )
+    private val manual = Transaction("manual", date.toString(), TransactionType.EXPENSE, "測試品項20",
+        12_000L, "test-cash", categoryId = "test-food")
+    private val preferences by lazy {
+        InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences("entry_preferences", Context.MODE_PRIVATE)
+    }
+    @get:Rule val accountDefault = EntryDefaultRule("test-card")
+
+    @Test fun categoryFillsBlankNameAndRememberedAccountDefersToManualChoice() {
+        val rules = InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences("entry_title_accounts", Context.MODE_PRIVATE)
+        val name = "測試餐點"
+        val before = rules.getString(name, null)
+        var sequence by mutableIntStateOf(0)
+        try {
+            rules.edit().remove(name).commit()
+            compose.setContent {
+                PocketFinanceTheme {
+                    key(sequence) {
+                        TransactionEditor(base.copy(transactions = listOf(manual)), null, null, false, false, false,
+                            null, {}, { _, _ -> error("No automatic save") }, {}, {})
+                    }
+                }
+            }
+            fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+            click("quick-category-test-food")
+            compose.onNodeWithTag("entry-title").assertTextContains(name)
+            compose.onNodeWithContentDescription("付款帳戶").assertTextContains("玉山信用卡", substring = true)
+            click("quick-account-test-cash")
+            click("remember-title-account")
+            compose.runOnIdle { assertEquals("test-cash", rules.getString(name, null)); sequence++ }
+            click("quick-category-test-food")
+            compose.onNodeWithContentDescription("付款帳戶").assertTextContains("現金")
+            compose.onNodeWithContentDescription("付款帳戶").performScrollTo().performClick()
+            compose.onNodeWithTag("account-option-test-bank").performClick()
+            compose.onNodeWithTag("entry-title").performScrollTo().performTextReplacement("另填品名")
+            click("quick-category-test-food")
+            compose.onNodeWithTag("entry-title").assertTextContains("另填品名")
+            compose.onNodeWithTag("entry-title").performScrollTo().performTextReplacement(name)
+            compose.onNodeWithContentDescription("付款帳戶").assertTextContains("測試銀行")
+            compose.runOnIdle { rules.edit().putString(name, "test-archived").commit(); sequence++ }
+            click("quick-category-test-food")
+            compose.onNodeWithContentDescription("付款帳戶").assertTextContains("請選擇")
+        } finally { rules.edit().putString(name, before).commit() }
+    }
+
+    @Test fun missingAccountAndCategoryCanBeCreatedWithoutLosingTheDraft() {
+        var snapshot by mutableStateOf(LedgerSnapshot())
+        val saved = mutableListOf<Transaction>()
+        compose.setContent {
+            PocketFinanceTheme {
+                TransactionEditor(snapshot, null, null, false, false, false, null,
+                    {}, { tx, _ -> saved += tx }, {}, {},
+                    onCreateCategory = { snapshot = snapshot.copy(categories = listOf(it)) },
+                    onCreateAccount = { snapshot = snapshot.copy(accounts = listOf(it)) })
+            }
+        }
+        compose.onNodeWithTag("entry-amount").performTextInput("80")
+        compose.onNodeWithTag("entry-title").performScrollTo().performTextInput("外帶")
+        compose.onNodeWithText("昨天").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("分類").performScrollTo().performClick()
+        compose.onNodeWithText("大分類名稱").performTextInput("飲食")
+        compose.onNodeWithText("小分類名稱").performTextInput("午餐")
+        compose.onNodeWithText("儲存", substring = false).performClick()
+        compose.onNodeWithContentDescription("分類").assertTextContains("飲食 / 午餐")
+        compose.onNodeWithContentDescription("付款帳戶").performScrollTo().performClick()
+        compose.onNodeWithTag("account-name").performTextInput("新帳戶")
+        compose.onNodeWithTag("save-account").performClick()
+        compose.onNodeWithContentDescription("付款帳戶").assertTextContains("新帳戶")
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        compose.onNodeWithTag("save-transaction").performClick()
+        compose.runOnIdle {
+            assertEquals("外帶", saved.single().title)
+            assertEquals(8_000L, saved.single().amountMinor)
+            assertEquals(date.minusDays(1).toString(), saved.single().date)
+            assertEquals(snapshot.categories.single().id, saved.single().categoryId)
+            assertEquals(snapshot.accounts.single().id, saved.single().fromAccountId)
+        }
+    }
+
+    @Test fun onlyExplicitDefaultsSurviveChangesToAvailablePaymentAccounts() {
+        val defaults = FinancePreferences(InstrumentationRegistry.getInstrumentation().targetContext)
+        val cashOnly = base.copy(accounts = base.accounts.filter { it.id == "test-cash" })
+        preferences.edit().remove("expense_id").commit()
+        assertEquals("test-cash", defaults.expense(cashOnly))
+        assertEquals("test-card", defaults.expense(base))
+        assertFalse(preferences.contains("expense_id"))
+        preferences.edit().putString("expense_id", "test-other").commit()
+        assertEquals("test-other", defaults.expense(base))
+        assertEquals("test-cash", defaults.expense(cashOnly))
+        assertEquals("test-other", defaults.expense(base))
+    }
+
+    @Test fun horizontalShortcutsAndDuplicateWarningKeepContinueIntent() {
+        val cash = base.copy(transactions = listOf(manual, manual.copy(id = "old", fromAccountId = "test-archived")))
+        val again = mutableListOf<Transaction>()
+        compose.setContent {
+            PocketFinanceTheme {
+                TransactionEditor(cash, null, null, false, false, false, null, {},
+                    { _, _ -> error("Unexpected regular save") }, {}, {}, onSaveAndContinue = { tx, _ -> again += tx })
+            }
+        }
+        compose.onNodeWithTag("entry-amount").performTextInput("120")
+        compose.onNodeWithTag("entry-quick-names").performScrollTo().performScrollToIndex(19)
+        compose.onNodeWithContentDescription("填入常用名稱 測試品項20").performScrollTo().performClick()
+        compose.onNodeWithTag("quick-category-test-food").performScrollTo().performClick()
+        compose.onNodeWithTag("quick-account-test-archived").assertDoesNotExist()
+        compose.onNodeWithTag("quick-account-test-cash").performScrollTo().performClick()
+        compose.onNodeWithTag("save-and-continue").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("duplicate-cancel").performClick()
+        assertTrue(again.isEmpty())
+        compose.onNodeWithTag("save-and-continue").performClick()
+        compose.onNodeWithTag("duplicate-save-anyway").performClick()
+        compose.runOnIdle {
+            assertEquals(manual.amountMinor, again.single().amountMinor)
+            assertEquals(manual.fromAccountId, again.single().fromAccountId)
+            assertEquals(manual.categoryId, again.single().categoryId)
+            assertNotEquals(manual.id, again.single().id)
+        }
+    }
+
+    @Test fun originalAmountCorrectionPreservesSecondCardMonthAndFeeButRequiresReconfirmation() {
+        val prefs = InstrumentationRegistry.getInstrumentation().targetContext
+            .getSharedPreferences("reference_fx", Context.MODE_PRIVATE)
+        val key = "JPY:$date"
+        val previous = prefs.getString(key, null)
+        val month = YearMonth.from(date).plusMonths(1).toString()
+        val fx = ForeignCardCharge("JPY", 100_000, 200, "0.23", date.toString(), true, month)
+        val original = manual.copy(fromAccountId = "test-other", foreignCard = fx)
+        val saved = mutableListOf<Transaction>()
+        try {
+            assertTrue(prefs.edit().putString(key, "0.20").commit())
+            compose.setContent {
+                PocketFinanceTheme {
+                    TransactionEditor(base.copy(transactions = listOf(original)), original, null, false, false,
+                        false, null, {}, { tx, _ -> saved += tx }, {}, {}, onSaveAndContinue = { _, _ -> error("Editing") })
+                }
+            }
+            compose.onNodeWithTag("save-and-continue").assertDoesNotExist()
+            compose.onNodeWithTag("foreign-card-more").performScrollTo().performClick()
+            compose.onNodeWithTag("foreign-edit-original").performScrollTo().performClick()
+            compose.onNodeWithTag("foreign-original-input").performTextReplacement("2000")
+            compose.onNodeWithText("估算台幣").performClick()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("entry-amount") and hasText("408.00")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("save-transaction").performClick()
+            compose.runOnIdle {
+                val result = saved.single()
+                assertEquals(original.id, result.id)
+                assertEquals("test-other", result.fromAccountId)
+                assertEquals(40_800L, result.amountMinor)
+                val repriced = requireNotNull(result.foreignCard)
+                assertEquals(month, repriced.statementMonth)
+                assertEquals(200, repriced.feeBps)
+                assertFalse(repriced.confirmed)
+            }
+        } finally {
+            prefs.edit().putString(key, previous).commit()
+        }
+    }
+
+    @Test fun unsavedStatementPeriodControlsBothEstimateAndForeignRows() {
+        val bill = CardStatements.template(requireNotNull(base.planning.cardSetup), YearMonth.from(date))
+        val purchase = manual.copy(date = bill.startDate, fromAccountId = bill.cardId,
+            foreignCard = ForeignCardCharge("USD", 400))
+        val snapshot = base.copy(transactions = listOf(purchase), planning = base.planning.copy(cardBills = listOf(bill)))
+        compose.setContent {
+            PocketFinanceTheme {
+                CardStatementSheet(snapshot, bill.cardId, false, null, {}, {}, { _, _ -> }, { _, _ -> }) { draft ->
+                    ForeignStatementItems(snapshot, draft) {}
+                }
+            }
+        }
+        compose.onNodeWithText("帳本估算 NT$ 120").assertExists()
+        compose.onNodeWithTag("foreign-bill-lines").performScrollTo().performClick()
+        compose.onNodeWithTag("foreign-bill-manual").assertExists()
+        compose.onNodeWithTag("bill-dates").performScrollTo().performClick()
+        compose.onNodeWithTag("bill-start").performScrollTo().performTextReplacement("2026-")
+        compose.onNodeWithTag("foreign-bill-lines").assertDoesNotExist()
+        compose.onNodeWithTag("bill-start").performTextReplacement(LocalDate.parse(bill.startDate).plusDays(1).toString())
+        compose.onNodeWithText("帳本估算 NT$ 0").assertExists()
+        compose.onNodeWithText("外幣交易 · 本期 0 筆").assertExists()
+        compose.onNodeWithTag("foreign-bill-manual").assertDoesNotExist()
+    }
+
+    @Test fun matchingManualPaymentCanBeReviewedThenSkippedWithoutChangingBalance() {
+        recurringReview(skip = true)
+    }
+
+    @Test fun matchingManualPaymentCanBeExplicitlyBookedAsSeparateExpense() {
+        recurringReview(skip = false)
+    }
+
+    private fun recurringReview(skip: Boolean) {
+        val rule = RecurringRule("rule", manual.title, manual.type, 10_000L, "test-cash", "test-food",
+            date.toString(), RecurrenceFrequency.MONTHLY)
+        val fixture = base.copy(transactions = listOf(manual), planning = PlanningData(rules = listOf(rule)))
+        var current by mutableStateOf(fixture)
+        compose.setContent {
+            PocketFinanceTheme {
+                CompositionLocalProvider(LocalAmountsHidden provides true) {
+                    RecurringPanel(current, false, null, {},
+                        { id, due, amount, day -> current = Planning.confirm(current, id, due, amount, day, date) },
+                        { id, due -> current = Planning.skip(current, id, due, date) }, {}, true, { _, _ -> }, {})
+                }
+            }
+        }
+        compose.onNodeWithTag("recurring-list").performScrollToNode(hasTestTag("confirm-rule-$date"))
+        compose.onNodeWithTag("confirm-rule-$date").performClick()
+        compose.onNodeWithTag("recurring-amount").performTextReplacement("120")
+        compose.onNodeWithTag("submit-recurring").performClick()
+        compose.onNodeWithTag("recurring-duplicate-preview").performClick()
+        compose.onNodeWithTag("transaction-preview").assert(hasAnyDescendant(hasText("NT$ ••••")))
+        compose.onNodeWithTag("preview-back").performClick()
+        compose.runOnIdle { assertEquals(fixture, current) }
+        compose.onNodeWithTag(if (skip) "recurring-duplicate-skip" else "recurring-duplicate-continue").performClick()
+        compose.onNodeWithTag("submit-recurring").assertDoesNotExist()
+        compose.runOnIdle {
+            if (skip) {
+                assertEquals(OccurrenceStatus.SKIPPED, current.planning.occurrences.single().status)
+                assertEquals(fixture.transactions, current.transactions)
+                assertEquals(Ledger.balances(fixture), Ledger.balances(current))
+            } else {
+                assertEquals(OccurrenceStatus.CONFIRMED, current.planning.occurrences.single().status)
+                assertEquals(2, current.transactions.size)
+                assertTrue(current.transactions.all { it.amountMinor == manual.amountMinor })
+            }
+        }
+    }
+}

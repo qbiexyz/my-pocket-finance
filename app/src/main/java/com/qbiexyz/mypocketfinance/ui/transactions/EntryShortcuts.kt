@@ -1,0 +1,89 @@
+package com.qbiexyz.mypocketfinance.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.qbiexyz.mypocketfinance.core.Account
+import com.qbiexyz.mypocketfinance.core.Category
+import com.qbiexyz.mypocketfinance.core.LedgerSnapshot
+import com.qbiexyz.mypocketfinance.core.TransactionType
+import java.time.Instant
+
+@Composable
+internal fun QuickNamesRow(names: List<String>, enabled: Boolean, onName: (String) -> Unit) {
+    if (names.isEmpty()) return
+    LazyRow(Modifier.fillMaxWidth().testTag("entry-quick-names"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(names) { name ->
+            AssistChip(onClick = { onName(name) }, label = { Text(name) }, enabled = enabled,
+                modifier = Modifier.semantics { contentDescription = "填入常用名稱 $name" })
+        }
+    }
+}
+
+@Composable
+internal fun CategoryShortcuts(recent: List<Category>, selectedId: String?, enabled: Boolean, onSelect: (Category) -> Unit) {
+    if (recent.isEmpty()) return
+    // Keep the best match visible after entering a different name, even if the last row was scrolled.
+    androidx.compose.runtime.key(recent.first().id) {
+        LazyRow(Modifier.fillMaxWidth().testTag("entry-quick-categories"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(recent, key = { it.id }) { category ->
+                FilterChip(selectedId == category.id, { onSelect(category) }, enabled = enabled,
+                    label = { Text("${category.major}／${category.minor}") },
+                    modifier = Modifier.testTag("quick-category-${category.id}")
+                        .semantics { contentDescription = "套用分類 ${category.major} ${category.minor}" })
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RecentPaymentAccounts(snapshot: LedgerSnapshot, selectedId: String?, enabled: Boolean, onSelect: (Account) -> Unit) {
+    val recent = remember(snapshot.accounts, snapshot.transactions) {
+        val accounts = snapshot.accounts.filterNot { it.archived }.associateBy { it.id }
+        val lastUse = mutableMapOf<String, Instant>()
+        for (tx in snapshot.transactions) {
+            val id = tx.fromAccountId ?: continue
+            if (tx.type != TransactionType.EXPENSE || id !in accounts) continue
+            val saved = runCatching { Instant.parse(tx.updatedAt) }.getOrNull()
+                ?: runCatching { Instant.parse(tx.createdAt) }.getOrDefault(Instant.EPOCH)
+            if (lastUse[id]?.let { it >= saved } != true) lastUse[id] = saved
+        }
+        lastUse.keys.sortedByDescending { lastUse[it] }.take(3).mapNotNull(accounts::get)
+    }
+    if (recent.none { it.id != selectedId }) return
+    LazyRow(Modifier.fillMaxWidth().testTag("entry-quick-accounts"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(recent, key = { it.id }) { account ->
+            FilterChip(selectedId == account.id, { onSelect(account) }, enabled = enabled,
+                label = { Text("用${account.name}") }, modifier = Modifier.testTag("quick-account-${account.id}")
+                    .semantics { contentDescription = "選擇付款帳戶 ${account.name}" })
+        }
+    }
+}
+
+@Composable
+internal fun EntryActions(busy: Boolean, favoriteOnly: Boolean, allowContinue: Boolean, onSave: (Boolean) -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (allowContinue) {
+            OutlinedButton(onClick = { onSave(true) }, enabled = !busy,
+                modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("save-and-continue"),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp), shape = shape) {
+                Text("儲存再記")
+            }
+        }
+        Button(onClick = { onSave(false) }, enabled = !busy,
+            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("save-transaction"),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp), shape = shape) {
+            Text(if (busy) "儲存中…" else if (favoriteOnly) "儲存常用項目" else "儲存交易")
+        }
+    }
+}

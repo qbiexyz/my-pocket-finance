@@ -1,0 +1,63 @@
+# Gradle files
+.gradle/
+build/
+.kotlin/
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Log/OS Files
+*.log
+
+# Android Studio generated files and folders
+captures/
+.externalNativeBuild/
+.cxx/
+*.aab
+*.apk
+output-metadata.json
+
+# IntelliJ
+*.iml
+.idea/
+misc.xml
+deploymentTargetDropDown.xml
+render.experimental.xml
+
+# Keystore files
+*.jks
+*.keystore
+
+# Google Services (e.g. APIs or Firebase)
+google-services.json
+
+# Android Profiling
+*.hprof
+
+# Private local tooling and financial data
+.tooling/
+.private/
+.secrets/
+artifacts/
+
+# Credentials, user data and local machine settings
+.local/
+.env
+.env.*
+*.p12
+*.pem
+*.key
+*.dpapi
+*.sqlite*
+*.db
+*.db-*
+*.mpf
+*.zip
+*.xlsx
+*.csv
+*.enc
+ledger.json
+initial-ledger*.json
+**/__pycache__/
+.agents/
+.codex/

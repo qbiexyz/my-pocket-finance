@@ -30,6 +30,7 @@ import java.io.File
 /** Synthetic ledger only; cloud credentials and the installed release are never used. */
 @RunWith(AndroidJUnit4::class)
 class LedgerEnhancementsTest {
+    @get:Rule val defaultAccount = EntryDefaultRule("card")
     @get:Rule val compose = createEmptyComposeRule()
     private lateinit var context: Context
     private lateinit var repository: LedgerRepository
@@ -92,10 +93,10 @@ class LedgerEnhancementsTest {
         compose.onNodeWithContentDescription("付款帳戶").performScrollTo().assert(hasText("玉山Unicard（信用卡）"))
         screenshot("quick-entry")
         compose.onNodeWithContentDescription("付款帳戶").performClick()
-        val order = listOf("玉山Unicard（信用卡）", "現金", "玉山銀行", "郵局", "上海商業銀行")
+        val order = listOf("玉山Unicard（信用卡）", "現金", "上海商業銀行", "玉山銀行", "郵局")
         val positions = order.map { label -> compose.onNode(hasText(label, substring = false) and hasAnyAncestor(hasTestTag("account-options"))).fetchSemanticsNode().boundsInRoot.top }
         assertTrue("Picker must use the requested ordering", positions.zipWithNext().all { (a, b) -> a < b })
-        compose.onNodeWithText("現金", substring = false).performClick()
+        compose.onNodeWithTag("account-option-cash").performClick()
         compose.onNodeWithContentDescription("填入常用名稱 吃").performScrollTo().performClick()
         compose.onNodeWithContentDescription("付款帳戶").performScrollTo().assert(hasText("現金"))
         compose.onNodeWithContentDescription("關閉").performClick()
@@ -214,7 +215,7 @@ class LedgerEnhancementsTest {
         awaitKeyboard(true)
         field("金額").assertIsFocused()
         compose.onNodeWithContentDescription("付款帳戶").performScrollTo().performClick()
-        compose.onNodeWithText("現金", substring = false).performClick()
+        compose.onNodeWithTag("account-option-cash").performClick()
         field("金額").assertIsNotFocused()
         awaitKeyboard(false)
         field("項目名稱").performScrollTo().performClick().performTextInput("測試焦點")

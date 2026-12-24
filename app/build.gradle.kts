@@ -6,8 +6,8 @@ android {
         applicationId = "com.qbiexyz.mypocketfinance"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.0.0"
+        versionCode = 38
+        versionName = "1.0.1"
         // A registered public identifier only. OAuth tokens are obtained on the phone.
         val cloudId = providers.gradleProperty("MPF_PCLOUD_CLIENT_ID").orNull?.trim().orEmpty()
         require(cloudId.matches(Regex("[A-Za-z0-9_-]{0,256}")))

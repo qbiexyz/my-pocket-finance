@@ -6,6 +6,7 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -71,13 +72,17 @@ internal class PCloudWire(
         error("Unreachable")
     }
 
+    // A reused pCloud connection can close before the second response. Start a fresh
+    // HTTP/1.1 connection for each call instead of retrying a possibly accepted write.
+    private fun request(url: HttpUrl) = Request.Builder().url(url).header("Connection", "close")
+
     private fun authorized(endpoint: String, body: RequestBody): Request {
         val url = HttpUrl.Builder().scheme("https").host(session.host).addPathSegment(endpoint).build()
-        return Request.Builder().url(url).header("Authorization", "Bearer ${session.token}").post(body).build()
+        return request(url).header("Authorization", "Bearer ${session.token}").post(body).build()
     }
 
     fun fetch(url: HttpUrl, size: Int, attempt: Int): ByteArray {
-        val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
+        val request = request(url).header("Accept-Encoding", "identity").build()
         return perform(CloudStage.DOWNLOAD, attempt, request, cdn = true) { response ->
             read(response, size).also { if (it.size != size) malformedCloudResponse() }
         }
@@ -152,7 +157,9 @@ internal class PCloudWire(
     private companion object {
         const val MAX_METADATA = 2 * 1024 * 1024
         val client by lazy {
-            OkHttpClient.Builder().retryOnConnectionFailure(false)
+            OkHttpClient.Builder()
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .retryOnConnectionFailure(false)
                 .followRedirects(false).followSslRedirects(false)
                 .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(75, TimeUnit.SECONDS).callTimeout(120, TimeUnit.SECONDS).build()

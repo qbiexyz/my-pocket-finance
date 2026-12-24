@@ -38,6 +38,7 @@ class PCloudApiTest {
         return PCloudApi(session, subfolder, PCloudWire(session, check, events::add) { request ->
             sent.add(request)
             assertTrue(request.url.isHttps)
+            assertEquals("close", request.header("Connection"))
             if (request.method == "GET") {
                 assertNull(request.header("Authorization"))
             } else {
@@ -105,6 +106,18 @@ class PCloudApiTest {
         assertEquals(1, sent.count { it.methodName == "renamefile" })
         assertEquals(1, sent.count { it.methodName == "deletefile" })
         assertTrue(sent.last().fields().contains("fileid=11"))
+    }
+
+    @Test fun consecutiveListingsAndUploadDoNotReuseAStaleConnection() {
+        val root = directory(0, folder)
+        val empty = directory(5)
+        val uploaded = """{"result":0,"metadata":[${meta(item, 5)}]}"""
+        val api = drive(root, empty, root, empty, uploaded, subfolder = "my finance")
+        assertTrue(api.list().isEmpty())
+        assertEquals(item, api.upload(item.name, bytes))
+        assertEquals(List(4) { "listfolder" } + "uploadfile", sent.map { it.methodName })
+        assertTrue(sent.last().body!!.isOneShot())
+        assertTrue(events.filter { it.running }.all { it.attempt == 1 })
     }
 
     @Test fun aLostWriteNeverReplaysAndTransientReadsHaveOneRetry() {

@@ -44,8 +44,8 @@ class OverviewUxTest {
     )
     private var selection: Triple<String, String?, MonthRange>? = null
 
-    @Before fun resetDisplayPreference() { preferences().edit().remove("overview_hide_amounts").commit() }
-    @After fun cleanDisplayPreference() { preferences().edit().remove("overview_hide_amounts").commit() }
+    @Before fun resetDisplayPreference() { preferences().edit().remove("overview_hide_amounts").remove("cashflow_expanded").commit() }
+    @After fun cleanDisplayPreference() { preferences().edit().remove("overview_hide_amounts").remove("cashflow_expanded").commit() }
     private fun preferences() = InstrumentationRegistry.getInstrumentation().targetContext.getSharedPreferences("display_preferences", android.content.Context.MODE_PRIVATE)
 
     @Test fun privacyMasksOverviewTextAndAccessibilityPersistsAndCanBeReversed() {
@@ -55,8 +55,8 @@ class OverviewUxTest {
         item("overview-summary").assert(hasAnyDescendant(hasText("NT$ ••••")))
         item("expense-slice-飲食").assert(hasText("••••") and hasText("80.0%"))
         item("expense-donut").assert(hasContentDescription("飲食 ••••；交通 ••••"))
-        item("cashflow-history")
-        compose.onNodeWithTag("trend-selected").assertTextEquals("$current · 收入 •••• · 支出 ••••")
+        item("trend-collapse").performClick()
+        item("trend-selected").assertTextEquals("$current · 收入 •••• · 支出 ••••")
         compose.onNodeWithTag("trend-bar-$current").assert(hasContentDescription("$current，收入 ••••，支出 ••••"))
         screenshot("overview-hidden")
         restoration.emulateSavedInstanceStateRestore()
@@ -79,6 +79,9 @@ class OverviewUxTest {
         item("expense-slice-飲食").assert(hasText("200") and hasText("80.0%"))
         item("overview-summary").assert(hasAnyDescendant(hasText("NT$ 1,750")))
         item("cashflow-history").assertIsDisplayed()
+        compose.onNodeWithTag("trend-period").assertDoesNotExist()
+        item("trend-collapse").performClick()
+        item("trend-period")
         assertTrue(summaryPosition < donutPosition && donutPosition < scrollPosition())
         compose.onNodeWithTag("trend-period").assertTextEquals(periodLabel(MonthRange(current.minusMonths(5), current)))
         compose.onNodeWithText("本月預算").assertDoesNotExist()
@@ -111,7 +114,8 @@ class OverviewUxTest {
         item("expense-transactions").performClick()
         compose.runOnIdle { assertEquals(Triple("飲食", null, MonthRange(previous, current)), selection) }
         item("cashflow-history").assertIsDisplayed()
-        compose.onNodeWithTag("trend-period").assertTextEquals(periodLabel(MonthRange(current.minusMonths(5), current)))
+        item("trend-collapse").performClick()
+        item("trend-period").assertTextEquals(periodLabel(MonthRange(current.minusMonths(5), current)))
         screenshot("overview-trend-six")
         item("overview-single").performClick()
         item("overview-summary").assert(hasAnyDescendant(hasText("NT$ 1,750")))
@@ -156,7 +160,8 @@ class OverviewUxTest {
         compose.onNodeWithTag("expense-donut").assertDoesNotExist()
         item("overview-summary").assert(hasAnyDescendant(hasText("NT$ 0")))
         item("cashflow-history").assertIsDisplayed()
-        compose.onNodeWithTag("trend-selected").assertTextEquals("$current · 收入 0 · 支出 0")
+        item("trend-collapse").performClick()
+        item("trend-selected").assertTextEquals("$current · 收入 0 · 支出 0")
         screenshot("overview-empty")
     }
 
@@ -173,6 +178,43 @@ class OverviewUxTest {
         item("expense-slice-分類1").performClick()
         item("expense-transactions").performClick()
         compose.runOnIdle { assertEquals("分類1", selection?.first) }
+    }
+
+    @Test fun swipeRetainsCurrentAssetsAndDrillsIntoTheSelectedMonth() {
+        var drill: Pair<TransactionType, MonthRange>? = null
+        restoration.setContent {
+            var month by remember { mutableStateOf(current) }
+            PocketFinanceTheme {
+                OverviewScreen(fixture, month, { month = it }, {}, {}, { _, _, _ -> },
+                    onTotals = { type, range -> drill = type to range })
+            }
+        }
+        item("overview-summary").performTouchInput { swipeRight() }
+        item("overview-income").performClick()
+        compose.runOnIdle { assertEquals(TransactionType.INCOME to MonthRange(previous), drill) }
+        item("overview-expense").performClick()
+        compose.runOnIdle { assertEquals(TransactionType.EXPENSE to MonthRange(previous), drill) }
+        // Opening cash 1,000 + previous month 900 + this month 2,000 - cash 50 - repayment 90.
+        item("current-assets").assert(hasAnyDescendant(hasText("NT$ 3,760")))
+        item("today-worth").assertTextContains("NT$ 3,650")
+        item("trend-collapse").performClick()
+        item("trend-period").assertExists()
+        restoration.emulateSavedInstanceStateRestore()
+        item("trend-period").assertExists()
+    }
+
+    @Test fun emptyLedgerHasDistinctNonDestructiveEntryPoints() {
+        var created = false
+        var restored = false
+        compose.setContent {
+            PocketFinanceTheme {
+                OverviewScreen(LedgerSnapshot(), current, {}, { created = true }, { restored = true }, { _, _, _ -> })
+            }
+        }
+        item("first-account").performClick()
+        compose.runOnIdle { assertTrue(created); assertFalse(restored) }
+        item("first-restore").performClick()
+        compose.runOnIdle { assertTrue(restored) }
     }
 
     private fun show(source: LedgerSnapshot = fixture) {

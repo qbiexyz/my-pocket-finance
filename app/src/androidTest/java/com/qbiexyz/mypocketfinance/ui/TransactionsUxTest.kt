@@ -62,6 +62,10 @@ class TransactionsUxTest {
             item(hasTestTag("transaction-search")).assertTextContains("相同")
             item(hasTestTag("active-filter-summary")).assert(hasAnyDescendant(hasText("玉山信用卡")))
             item(hasTestTag("transaction-row-other-month")).assertIsDisplayed()
+            item(hasTestTag("transaction-search")).performClick().performTextReplacement("不存在")
+            item(hasTestTag("recent-filter-$label")).performClick()
+            item(hasTestTag("transaction-search")).assertTextContains("相同")
+            item(hasTestTag("transaction-row-other-month")).assertIsDisplayed()
             openFilters()
             compose.onNodeWithTag("filter-shortcuts").performClick()
             compose.onNodeWithContentDescription("刪除捷徑 $label").performClick()
@@ -322,6 +326,33 @@ class TransactionsUxTest {
                 }
             }
         }
+    }
+
+    @Test fun overviewExpenseDrillKeepsRefundsAndSplitsButExcludesFutureEntries() {
+        val now = today()
+        val month = YearMonth.from(now)
+        val tomorrow = now.plusDays(1)
+        val period = MonthRange(month, YearMonth.from(tomorrow))
+        val source = Transaction("source", now.toString(), TransactionType.EXPENSE, "餐費", 10_000, "cash",
+            splits = listOf(TransactionSplit("p1", "meal", 6_000), TransactionSplit("p2", "drink", 4_000)))
+        val returned = Transaction("returned", now.toString(), TransactionType.REFUND, "退餐費", 2_000,
+            toAccountId = "cash", refundedTransactionId = "source", categoryId = "meal")
+        val future = expense("future", tomorrow.toString(), "明天餐費", "meal")
+        val ledger = snapshot.copy(transactions = listOf(source, returned, future))
+        val route = TransactionRoute(0, month.toString(), start = month.toString(), end = period.end.toString(),
+            totalsType = TransactionType.EXPENSE)
+        compose.setContent {
+            PocketFinanceTheme {
+                TransactionsScreen(ledger, month, {}, null, initialPeriod = route.period, initialType = route.totalsType,
+                    recordedOnly = route.recordedOnly, onTransaction = {})
+            }
+        }
+        item(hasTestTag("filtered-totals")).assert(hasAnyDescendant(hasText("篩選結果 · 2 筆")))
+            .assert(hasAnyDescendant(hasText("80")))
+        item(hasTestTag("transaction-row-returned")).assertExists()
+        item(hasTestTag("remove-cutoff")).performClick()
+        item(hasTestTag("filtered-totals")).assert(hasAnyDescendant(hasText("篩選結果 · 3 筆")))
+        item(hasTestTag("transaction-row-future")).assertExists()
     }
 
     @Test fun calendarUsesCurrentFiltersAndDayCanBeCleared() {

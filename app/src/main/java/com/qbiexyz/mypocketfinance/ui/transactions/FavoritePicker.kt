@@ -9,19 +9,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.core.Favorite
 
-/** Uses the persisted list order shared by settings, overview and encrypted backups. */
+/** Uses the same order as settings and the ledger backup. */
 @Composable
 internal fun FavoritePicker(favorites: List<Favorite>, busy: Boolean, onDismiss: () -> Unit, onSelect: (Favorite) -> Unit) {
     val format = moneyFormatter()
-    SelectionSheet("套用常用項目", onDismiss, "cancel-favorite-picker") {
+    SelectionSheet("常用範本", onDismiss, "cancel-favorite-picker") {
         if (favorites.isEmpty()) Text("還沒有常用項目，可在記帳時選擇「同時存為常用項目」。", color = Muted)
-        else LazyColumn(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * .55f).dp)
+        else LazyColumn(Modifier.fillMaxWidth().heightIn(max = pickerHeight())
             .navigationBarsPadding().testTag("favorite-options")) {
             items(favorites, key = { it.id }) { favorite ->
                 TextButton(onClick = { onSelect(favorite) }, enabled = !busy,

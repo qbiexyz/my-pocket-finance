@@ -43,6 +43,8 @@ class NetWorthTrendFlowTest {
         compose.onNodeWithTag("assets-details").performClick()
         compose.onNodeWithTag("open-net-worth").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("net-worth-line").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("today-worth-breakdown").assert(hasAnyDescendant(hasText("NT$ 1,235")))
+            .assert(hasAnyDescendant(hasText("1,234.56")))
         compose.onNodeWithTag("net-worth-$latest").assert(hasAnyDescendant(hasText("NT$ 1,235")))
         compose.onNodeWithTag("net-worth-${oldest.atEndOfMonth()}").assertDoesNotExist()
         compose.onNodeWithTag("net-worth-period-12").performClick()
@@ -50,6 +52,8 @@ class NetWorthTrendFlowTest {
         compose.captureValidation("month-end-net-worth")
         compose.runOnIdle { hidden = true }
         compose.onNodeWithTag("net-worth-line").assertDoesNotExist()
+        compose.onNodeWithTag("today-worth-breakdown").assert(hasAnyDescendant(hasText("••••")))
+        compose.onAllNodesWithText("1,234.56", substring = true, useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithTag("net-worth-$latest").assert(hasAnyDescendant(hasText("••••")))
         compose.onAllNodesWithText("NT$ 1,235", useUnmergedTree = true).assertCountEquals(0)
     }

@@ -62,6 +62,7 @@ class FundingFlowTest {
         compose.onNodeWithTag("review-list").assertDoesNotExist()
         compose.onNodeWithTag("forecast-warning").assertTextContains("交割淨付 NT$ 8,000", substring = true)
             .assertTextContains("扣後剩 NT$ 2,000", substring = true)
+            .assertTextContains("可交割，低於安全餘額 NT$ 3,000")
         compose.captureValidation("overview-funding")
         compose.onNodeWithTag("forecast-warning").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("預估餘額 NT$ 2,000").fetchSemanticsNodes().isNotEmpty() }
@@ -69,6 +70,33 @@ class FundingFlowTest {
         compose.runOnIdle { hidden.value = true }
         compose.onAllNodesWithText("2,000", substring = true, useUnmergedTree = true).assertCountEquals(0)
         compose.onAllNodesWithText("8,000", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun forecastActionsOpenTheMatchingBillAndRuleWithoutPostingEither() {
+        val card = Account("card:one", "測試信用卡", AccountKind.CREDIT)
+        val setup = CardBillingSetup(card.id, bank.id, 15, 25)
+        val bill = CardStatements.template(setup, YearMonth.from(day).minusMonths(2)).copy(actualMinor = 5_000)
+        val rule = RecurringRule("rule", "餐費", TransactionType.EXPENSE, 20_000, bank.id, "meal",
+            day.toString(), RecurrenceFrequency.MONTHLY)
+        val data = LedgerSnapshot(accounts = listOf(bank, card), categories = listOf(Category("meal", "餐飲", "午餐")),
+            planning = PlanningData(cardSetup = setup, cardBills = listOf(bill), rules = listOf(rule)))
+        var openedCard: String? = null
+        var recurring = 0
+        compose.setContent {
+            PocketFinanceTheme {
+                ForecastSheet(data, day, 500_000L, {}, onCardStatement = { openedCard = it }, onRecurring = { recurring++ }) {}
+            }
+        }
+        val statement = "forecast-card-${card.id}-$day"
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(statement).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(statement).performScrollTo().performClick()
+        compose.onNodeWithTag("forecast-recurring-${bank.id}-$day").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(card.id, openedCard)
+            assertEquals(1, recurring)
+            assertEquals(0, data.transactions.size)
+            assertEquals(false, data.planning.cardBills.single().confirmed)
+        }
     }
 
     @Test fun forecastHighlightsTheNextSettlementAndDoesNotGuessAnUnknownAmount() {

@@ -90,6 +90,16 @@ class PendingSettlementScreenTest {
         compose.onNodeWithTag("accounts-list").performScrollToNode(hasTestTag("account-card-esun"))
         compose.onNodeWithText("待扣 670 元", substring = true, useUnmergedTree = true).assertExists()
         compose.onNodeWithText("交割後預估 9,330 元", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("accounts-list").performScrollToNode(hasTestTag("accounts-group-SETTLEMENT"))
+        val group = compose.onNodeWithTag("accounts-group-SETTLEMENT")
+        group.performScrollTo().performClick()
+        compose.onNodeWithTag("account-card-esun").assertDoesNotExist()
+        group.assertTextContains("NT$ 10,000", substring = true)
+        compose.runOnIdle { hidden.value = true }
+        group.assertTextContains("投資交割戶（1）")
+        compose.runOnIdle { hidden.value = false }
+        group.performClick()
+        compose.onNodeWithTag("accounts-list").performScrollToNode(hasTestTag("account-card-esun"))
         compose.onNodeWithTag("pending-more-esun").performScrollTo().performClick()
         compose.onNodeWithText("交割後預估 9,529 元", useUnmergedTree = true).assertExists()
         compose.captureValidation("esun-pending-settlements")

@@ -28,10 +28,10 @@ internal fun MonthSelector(month: YearMonth, onChange: (YearMonth) -> Unit, tagP
     var open by rememberSaveable { mutableStateOf(false) }
     val current = YearMonth.from(rememberLedgerToday())
     Column {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().horizontalAction { moveMonth(month, it, onChange) }, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onChange(month.minusMonths(1)) }, enabled = month > YearMonth.of(1, 1)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "上一個月") }
             TextButton(onClick = { open = true }, modifier = Modifier.weight(1f).testTag("${tagPrefix}choose-month")) {
-                Text("${month.year} 年 ${month.monthValue} 月", style = MaterialTheme.typography.titleMedium)
+                MonthLabel(month)
             }
             IconButton(onClick = { onChange(month.plusMonths(1)) }, enabled = month < YearMonth.of(9999, 12)) { Icon(Icons.AutoMirrored.Filled.ArrowForward, "下一個月") }
         }

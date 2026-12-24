@@ -14,7 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -30,10 +29,11 @@ internal fun CategoryField(
     enabled: Boolean = true,
     recentCategories: List<Category> = emptyList(),
     onCreate: (() -> Unit)? = null,
+    pickerOpen: MutableState<Boolean>? = null,
     onSelect: (Category) -> Unit
 ) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    var browsingMajor by rememberSaveable { mutableStateOf<String?>(null) }
+    val openState: MutableState<Boolean> = pickerOpen ?: rememberSaveable { mutableStateOf(false) }
+    var open by openState
     val selected = categories.find { it.id == valueId }
     val majors = categories.map { it.major }.distinct()
     val dismissInput = inputDismissAction()
@@ -44,7 +44,7 @@ internal fun CategoryField(
             onClick = {
                 dismissInput()
                 if (categories.isEmpty()) onCreate?.invoke()
-                else { browsingMajor = selected?.major ?: majors.firstOrNull(); open = true }
+                else open = true
             },
             enabled = enabled && (categories.isNotEmpty() || onCreate != null),
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).semantics { contentDescription = label },
@@ -60,6 +60,7 @@ internal fun CategoryField(
         }
     }
     if (open) {
+        var browsingMajor by rememberSaveable { mutableStateOf<String?>(null) }
         val activeMajor = browsingMajor?.takeIf { it in majors } ?: selected?.major ?: majors.firstOrNull()
         val majorScroll = rememberLazyListState(initialFirstVisibleItemIndex = majors.indexOf(activeMajor).coerceAtLeast(0))
         val minors = categories.filter { it.major == activeMajor }
@@ -80,7 +81,7 @@ internal fun CategoryField(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.42f).dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().height(pickerHeight(.42f)), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LazyColumn(Modifier.weight(0.44f).testTag("picker-majors"), state = majorScroll, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(majors, key = { it }) { major ->
                         FilterChip(

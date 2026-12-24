@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.core.InvestmentPosition
 import com.qbiexyz.mypocketfinance.core.Portfolio
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -95,7 +96,7 @@ internal fun HoldingOrderPicker(order: HoldingOrder, select: (HoldingOrder) -> U
 }
 
 @Composable
-internal fun PortfolioSummary(portfolio: Portfolio) {
+internal fun PortfolioSummary(portfolio: Portfolio, onHistory: () -> Unit) {
     val format = moneyFormatter()
     val hidden = LocalAmountsHidden.current
     val positions = portfolio.positions
@@ -104,6 +105,7 @@ internal fun PortfolioSummary(portfolio: Portfolio) {
         else positions.sumOf { requireNotNull(it.totalGainMinor).toBigInteger() }
     }
     val incomplete = if (positions.any { (it.us?.pendingCount ?: 0) > 0 }) "待確認台幣收付" else "待估值"
+    val current = remember(positions) { currentHoldingsReturn(positions) }
     AdaptivePair(equal = true, first = { slot ->
         Column(slot) { InvestmentMetric("投資總值（台幣）", portfolio.totalValueMinor) }
     }, second = { slot ->
@@ -113,12 +115,44 @@ internal fun PortfolioSummary(portfolio: Portfolio) {
             AmountText(gain, color = if (hidden || total == null) Paper else balanceColor(total.signum().toLong()))
         }
     })
-    Text("持股市值 ${portfolio.securitiesValueMinor?.let(format) ?: "待估值"} · 券商現金 ${format(portfolio.brokerCashMinor)}",
-        color = Muted, style = MaterialTheme.typography.bodySmall)
+    if (positions.any { it.shares > 0 }) {
+        val value = when {
+            hidden -> "••••"
+            current == null -> incomplete
+            else -> "NT$ ${money(current.gain)}" + (current.percent?.let { "　${it.toPlainString()}%" } ?: "")
+        }
+        Text("未實現損益　$value", Modifier.testTag("portfolio-unrealized"),
+            color = if (hidden || current == null) Muted else balanceColor(current.gain.signum().toLong()),
+            style = MaterialTheme.typography.bodyMedium)
+    }
+    AdaptivePair(first = { slot ->
+        Column(slot) {
+            Text("持股市值 ${portfolio.securitiesValueMinor?.let(format) ?: "待估值"}", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("券商現金 ${format(portfolio.brokerCashMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }, second = { slot ->
+        TextButton(onClick = onHistory, modifier = slot.heightIn(min = 48.dp).testTag("investment-history")) {
+            Text("全部紀錄")
+            Icon(Icons.Default.ChevronRight, null)
+        }
+    })
+}
+
+internal data class HoldingsReturn(val gain: java.math.BigInteger, val percent: BigDecimal?)
+
+/** Weight by open cost, never by the number of holdings. An unknown basis is not a zero cost. */
+internal fun currentHoldingsReturn(positions: List<InvestmentPosition>): HoldingsReturn? {
+    val held = positions.filter { it.shares > 0 }
+    if (held.isEmpty() || held.any { it.costMinor == null || it.unrealizedMinor == null }) return null
+    val cost = held.sumOf { requireNotNull(it.costMinor).toBigInteger() }
+    val gain = held.sumOf { requireNotNull(it.unrealizedMinor).toBigInteger() }
+    val percent = if (cost.signum() <= 0) null else gain.toBigDecimal().movePointRight(2)
+        .divide(cost.toBigDecimal(), 2, RoundingMode.HALF_UP)
+    return HoldingsReturn(gain, percent)
 }
 
 @Composable
-internal fun HoldingCard(p: InvestmentPosition, asOf: java.time.LocalDate, onClick: () -> Unit) {
+internal fun HoldingCard(p: InvestmentPosition, asOf: java.time.LocalDate, showCumulative: Boolean = false, onClick: () -> Unit) {
     val hidden = LocalAmountsHidden.current
     val unit = if (p.us == null) "NT$" else "US$"
     val caption = listOf(p.symbol, p.name).filter { it.isNotBlank() }.distinct().joinToString(" · ")
@@ -137,11 +171,12 @@ internal fun HoldingCard(p: InvestmentPosition, asOf: java.time.LocalDate, onCli
             }
             AdaptivePair(equal = true, first = { slot -> Column(slot) { InvestmentMetric("持股市值", p.marketValueMinor) } },
                 second = { slot -> Column(slot) {
-                    InvestmentMetric("累計含息損益", p.totalGainMinor, true, p.incompleteLabel())
+                    if (showCumulative || p.shares == 0L) InvestmentMetric("累計含息損益", p.totalGainMinor, true, p.incompleteLabel())
+                    else InvestmentMetric("未實現損益", p.unrealizedMinor, true, p.incompleteLabel())
                 } })
             ReturnRate(p)
             p.us?.pendingCount?.takeIf { it > 0 }?.let { count ->
-                Text("$count 筆待確認台幣收付", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("$count 筆待確認台幣收付", color = Caution, style = MaterialTheme.typography.bodySmall)
             }
             if (p.shares > 0L) ValuationCaption(p, asOf)
         }

@@ -15,13 +15,21 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.core.Account
 import com.qbiexyz.mypocketfinance.core.AccountKind
+
+/** Match the actual app window in split screen or after rotation. */
+@Composable
+internal fun pickerHeight(fraction: Float = .55f): androidx.compose.ui.unit.Dp {
+    val pixels = LocalWindowInfo.current.containerSize.height
+    return with(LocalDensity.current) { (pixels * fraction).toDp() }
+}
 
 @Composable
 internal fun SelectionSheet(title: String, onDismiss: () -> Unit, cancelTag: String = "cancel-selection", content: @Composable ColumnScope.() -> Unit) {
@@ -39,8 +47,9 @@ internal fun SelectionSheet(title: String, onDismiss: () -> Unit, cancelTag: Str
 /** Transaction account selection only; other settings retain their existing choice controls. */
 @Composable
 internal fun AccountField(label: String, value: Account?, options: List<Account>, enabled: Boolean,
-    onCreate: (() -> Unit)? = null, onSelect: (Account) -> Unit) {
-    var open by rememberSaveable { mutableStateOf(false) }
+    onCreate: (() -> Unit)? = null, pickerOpen: MutableState<Boolean>? = null, onSelect: (Account) -> Unit) {
+    val openState: MutableState<Boolean> = pickerOpen ?: rememberSaveable { mutableStateOf(false) }
+    var open by openState
     val dismissInput = inputDismissAction()
     fun name(account: Account) = account.name + if (account.archived) "（已封存）" else if (account.kind == AccountKind.CREDIT) "（信用卡）" else ""
     Column {
@@ -58,7 +67,7 @@ internal fun AccountField(label: String, value: Account?, options: List<Account>
         if (onCreate != null) TextButton(onClick = { open = false; onCreate() },
             enabled = enabled, modifier = Modifier.testTag("entry-create-account")) { Text("＋ 新增帳戶") }
         val scroll = rememberLazyListState(initialFirstVisibleItemIndex = options.indexOfFirst { it.id == value?.id }.coerceAtLeast(0))
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.55f).dp).testTag("account-options"), state = scroll) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = pickerHeight()).testTag("account-options"), state = scroll) {
             items(options, key = { it.id }) { account ->
                 TextButton(onClick = { open = false; onSelect(account) }, enabled = enabled,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("account-option-${account.id}")) {

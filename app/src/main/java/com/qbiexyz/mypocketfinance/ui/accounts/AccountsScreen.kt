@@ -22,6 +22,20 @@ import com.qbiexyz.mypocketfinance.core.*
 import java.time.Instant
 import java.time.ZoneId
 
+private enum class AccountGroup(val title: String) {
+    BANK("銀行"), CASH("現金"), CREDIT("信用卡 · 未繳"), SETTLEMENT("投資交割戶")
+}
+
+private fun groupAccounts(
+    accounts: List<Account>, settlementIds: Set<String>, showArchived: Boolean
+) = accounts.filter { showArchived || !it.archived }.groupBy { account ->
+    when (account.kind) {
+        AccountKind.BANK -> if (account.id in settlementIds) AccountGroup.SETTLEMENT else AccountGroup.BANK
+        AccountKind.CASH -> AccountGroup.CASH
+        AccountKind.CREDIT -> AccountGroup.CREDIT
+    }
+}
+
 @Composable
 internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> Unit, onReconcile: (Account) -> Unit, onTransactions: (Account) -> Unit, onQuickEntry: ((Account) -> Unit)? = null, actionsEnabled: Boolean = true, onInvestments: (() -> Unit)? = null, onBuy: ((Account) -> Unit)? = null, onConfirmSettlements: ((String) -> Unit)? = null, onCardStatement: ((String) -> Unit)? = null, thresholdMinor: Long = CashForecast.DEFAULT_THRESHOLD_MINOR, onForecast: (() -> Unit)? = null) {
     val format = moneyFormatter()
@@ -36,6 +50,14 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
             .sortedBy { it.cashDate }.groupBy { it.bankAccountId }
     }
     var showArchived by rememberSaveable { mutableStateOf(false) }
+    var collapsed by rememberSaveable { mutableIntStateOf(0) }
+    val groups = remember(snapshot.accounts, snapshot.investments, settlementId, showArchived) {
+        val ids = snapshot.investments.asSequence()
+            .filter { it.kind == InvestmentKind.BUY || it.kind == InvestmentKind.SELL }
+            .mapNotNull { it.bankAccountId }.toMutableSet()
+        if (settlementId != null) ids.add(settlementId)
+        groupAccounts(snapshot.accounts, ids, showArchived)
+    }
     var showNetWorth by rememberSaveable { mutableStateOf(false) }
     if (showNetWorth) NetWorthTrendSheet(snapshot, currentDate) { showNetWorth = false }
     LazyColumn(Modifier.testTag("accounts-list"), contentPadding = PaddingValues(20.dp, 16.dp, 20.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -55,12 +77,23 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
             ForecastButton(snapshot, currentDate, thresholdMinor, false, onForecast)
         }
         if (snapshot.accounts.isEmpty()) item { EmptyState("尚未新增帳戶", "先建立現金、銀行或信用卡帳戶。", Icons.Default.AccountBalanceWallet) }
-        AccountKind.entries.forEach { kind ->
-            val accounts = snapshot.accounts.filter { it.kind == kind && (showArchived || !it.archived) }
+        AccountGroup.entries.forEach { group ->
+            val accounts = groups[group].orEmpty()
             if (accounts.isNotEmpty()) {
-                item { SectionTitle(if (kind == AccountKind.CREDIT) "信用卡 · 未繳總額" else kindLabel(kind)) }
-                items(accounts, key = { it.id }) { account ->
-                    Card(onClick = { onTransactions(account) }, Modifier.fillMaxWidth().testTag("account-card-${account.id}"), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                val flag = 1 shl group.ordinal
+                val expanded = collapsed and flag == 0
+                item(key = "group-${group.name}") {
+                    val total = if (expanded || LocalAmountsHidden.current) "" else {
+                        val sum = accounts.sumOf { (balances[it.id] ?: it.openingMinor).toBigInteger() }
+                        "　NT$ ${money(sum)}"
+                    }
+                    PlanningSectionToggle("${group.title}（${accounts.size}）$total", expanded,
+                        "accounts-group-${group.name}") { collapsed = collapsed xor flag }
+                }
+                if (!expanded) return@forEach
+                items(accounts, key = { "account-${it.id}" }) { account ->
+                    val kind = account.kind
+                    Card(onClick = { onTransactions(account) }, Modifier.fillMaxWidth().animateItem(fadeOutSpec = null).testTag("account-card-${account.id}"), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (kind == AccountKind.CREDIT) Icons.Default.CreditCard else if (kind == AccountKind.BANK) Icons.Default.AccountBalance else Icons.Default.Payments, null, tint = if (kind == AccountKind.CREDIT) Coral else Accent)
                             Spacer(Modifier.width(14.dp))
@@ -82,7 +115,7 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
                         }
                         if (kind == AccountKind.CREDIT) snapshot.planning.cardBills
                             .filter { it.cardId == account.id && !it.confirmed }.minByOrNull { it.dueDate }?.let { bill ->
-                                Text("${bill.dueDate} 核對扣款 · 本期帳單 NT$ ${format(bill.actualMinor)}",
+                                Text("${bill.dueDate} 核對扣款 · 本期帳單 NT$ ${format(bill.actualMinor)}", Modifier.padding(horizontal = 16.dp),
                                     color = Muted, style = MaterialTheme.typography.bodySmall)
                             }
                         val awaiting = unconfirmed[account.id].orEmpty()
@@ -96,10 +129,10 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
                         settlements[account.id]?.let { days ->
                             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
                                 Text("僅計已記錄的交割收付", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                PendingSettlementLine(days.first(), currentDate, awaiting.any { it.cashDate <= days.first().date })
+                                PendingSettlementLine(days.first(), currentDate, awaiting.any { it.cashDate <= days.first().date }, thresholdMinor)
                                 if (days.size > 1) ExpandableDetails("另有 ${days.size - 1} 個交割日", "pending-more-${account.id}") {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        days.drop(1).forEach { day -> PendingSettlementLine(day, currentDate, awaiting.any { it.cashDate <= day.date }) }
+                                        days.drop(1).forEach { day -> PendingSettlementLine(day, currentDate, awaiting.any { it.cashDate <= day.date }, thresholdMinor) }
                                     }
                                 }
                             }
@@ -148,7 +181,7 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
 }
 
 @Composable
-private fun PendingSettlementLine(day: PendingSettlement, today: java.time.LocalDate, hasUnconfirmed: Boolean) {
+private fun PendingSettlementLine(day: PendingSettlement, today: java.time.LocalDate, hasUnconfirmed: Boolean, thresholdMinor: Long) {
     val hidden = LocalAmountsHidden.current
     val net = when {
         hidden -> "待交割 ••••"
@@ -158,7 +191,22 @@ private fun PendingSettlementLine(day: PendingSettlement, today: java.time.Local
     }
     Text("${LedgerDates.transactionLabel(day.date, today)}　$net", color = Paper, style = MaterialTheme.typography.bodyMedium)
     val after = if (hidden) "••••" else if (hasUnconfirmed) "待確認台幣款項" else "${money(day.balanceAfterMinor)} 元"
-    val insufficient = !hidden && !hasUnconfirmed && day.balanceAfterMinor.signum() < 0
-    Text("交割後預估 $after" + if (insufficient) " · 餘額不足" else "",
-        color = if (insufficient) Coral else Muted, style = MaterialTheme.typography.bodySmall)
+    val low = day.balanceAfterMinor < thresholdMinor.toBigInteger()
+    val insufficient = day.balanceAfterMinor.signum() < 0
+    val tint = when {
+        hidden -> Muted
+        hasUnconfirmed -> Accent
+        insufficient -> Coral
+        low -> Caution
+        else -> Mint
+    }
+    Text("交割後預估 $after", color = tint, style = MaterialTheme.typography.titleSmall)
+    if (!hidden && !hasUnconfirmed) {
+        val status = when {
+            insufficient -> "交割不足 ${money(-day.balanceAfterMinor)} 元"
+            low -> "低於安全餘額 ${money(thresholdMinor.toBigInteger() - day.balanceAfterMinor)} 元"
+            else -> "達安全餘額"
+        }
+        Text(status, color = tint, style = MaterialTheme.typography.bodySmall)
+    }
 }

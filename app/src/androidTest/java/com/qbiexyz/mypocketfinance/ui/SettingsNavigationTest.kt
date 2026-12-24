@@ -13,7 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.qbiexyz.mypocketfinance.AppUpdateUiState
 import com.qbiexyz.mypocketfinance.FinanceViewModel
 import com.qbiexyz.mypocketfinance.core.*
-import com.qbiexyz.mypocketfinance.backup.BackupFileInfo
+import com.qbiexyz.mypocketfinance.backup.*
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -31,21 +31,74 @@ class SettingsNavigationTest {
     private val path = "MyPocketFinance-2026-10-19.zip"
     private val backupFiles = mutableStateOf(listOf(path))
     private val failure = "最近成功備份：2026-10-17 20:00\n網路連線失敗，恢復連線後會重試"
-    private val status = mutableStateOf(failure)
+    private val status = mutableStateOf(BackupHealth(failure, zipTime = "2026-10-17 20:00",
+        alerts = listOf(BackupAlert(BackupIssue.CONNECTION, "網路連線失敗，恢復連線後會重試"))))
+    private val transfer = mutableStateOf<CloudProgress?>(null)
+    private val restoreRequest = mutableStateOf(0)
 
-    @Test fun summaryChoosesTheLatestSuccessAndNeverConcealsPendingCleanupOrUnknownFailures() {
-        val normal = "每日 23:00（手機當地時間）\n下次預定：2026-10-21 23:00\n最近自動備份：2026-10-19 23:01\n最近手動備份：2026-10-20 12:00\n保留最近 2 個有備份的日期\n最近 Excel 更新：2026-10-20 12:00"
-        assertEquals(BackupStatusSummary("最近成功備份：2026-10-20 12:00", emptyList()), backupStatusSummary(normal, true))
-        val alerts = listOf("待補傳：等待網路", "備份未完成：連線失敗", "Excel 待更新：檔案暫時鎖定", "備份已成功，舊檔清理未完成；下次成功備份後重試", "新的未知錯誤")
-        assertEquals(alerts, backupStatusSummary(normal + "\n" + alerts.joinToString("\n"), true).alerts)
-        assertEquals("尚未連線 pCloud", backupStatusSummary("尚未連線 pCloud", false).summary)
-        assertEquals("尚未完成首次備份", backupStatusSummary("最近自動備份：尚無\n最近手動備份：尚無", true).summary)
+    @Test fun previousSuccessDoesNotMaskANewerFailureOrSignalThatWorkInProgressHasSucceeded() {
+        val latest = BackupHealth("未連線", zipTime = "2026-10-20 12:00", excelTime = "2026-10-20 12:01")
+        val failed = latest.copy(alerts = listOf(BackupAlert(BackupIssue.ZIP, "未識別的錯誤")))
+        assertEquals(CopyState.RETRY, failed.zipStatus(null).state)
+        assertEquals("上次 2026-10-20 12:00", failed.zipStatus(null).text)
+        assertEquals(CopyState.WORKING, latest.zipStatus(BackupStep.ZIP).state)
+        assertEquals(CopyState.WAITING, latest.workbookStatus(BackupStep.ZIP).state)
+        assertEquals(CopyState.VERIFIED, latest.zipStatus(BackupStep.WORKBOOK).state)
+        assertEquals(CopyState.WORKING, latest.workbookStatus(BackupStep.WORKBOOK).state)
+        assertEquals(CopyState.VERIFIED, latest.workbookStatus(BackupStep.BOTH_VERIFIED).state)
+        assertEquals(CopyState.RETRY, latest.copy(excelBehind = true).workbookStatus(null).state)
+        status.value = failed
+        show()
+        compose.onNodeWithTag("settings-backup-alerts").assertTextEquals("未識別的錯誤")
+        compose.onNodeWithTag("settings-backup-now").assertTextEquals("重試備份")
+        assertEquals(emptyList<String>(), events)
+    }
+
+    @Test fun partialBackupRetainsVerifiedArchiveShowsRecoveryAndBlocksDoubleSubmission() {
+        status.value = BackupHealth("不解析此文字", zipTime = "2026-10-19 23:00", excelTime = "2026-10-18 23:00",
+            alerts = listOf(BackupAlert(BackupIssue.EXCEL, "合成錯誤")))
+        show()
+        compose.onNodeWithTag("settings-backup-summary").assertTextEquals("2026-10-19 23:00")
+        compose.onNodeWithTag("settings-workbook-summary").assertTextEquals("待重試")
+        compose.onNodeWithTag("settings-backup-alerts").assertTextContains("可供還原", substring = true)
+        compose.onNodeWithTag("settings-backup-now").assertTextEquals("重試備份").performClick()
+        compose.runOnIdle {
+            transfer.value = CloudProgress(CloudTask.MANUAL, CloudStage.LIST, 1, android.os.SystemClock.elapsedRealtime(),
+                BackupStep.WORKBOOK)
+        }
+        compose.onNodeWithTag("settings-backup-summary").assertTextEquals("已驗證")
+        compose.onNodeWithTag("settings-workbook-summary").assertTextEquals("更新與驗證中")
+        compose.onNodeWithTag("settings-backup-now").assertIsNotEnabled()
+        compose.onNodeWithTag("settings-restore").assertIsNotEnabled()
+        compose.onNodeWithTag("settings-backup-alerts").assertDoesNotExist()
+        compose.runOnIdle {
+            transfer.value = null
+            status.value = status.value.copy(excelTime = "2026-10-19 23:01", alerts = emptyList())
+        }
+        compose.onNodeWithTag("settings-workbook-summary").assertTextEquals("2026-10-19 23:01")
+        compose.onNodeWithTag("settings-backup-now").assertTextEquals("立即備份").assertIsEnabled()
+        assertEquals(listOf("backup"), events)
+    }
+
+    @Test fun restoreFromWelcomeIsConsumedOnceAndNeverReplacesOrUploadsWithoutConfirmation() {
+        val restoration = StateRestorationTester(compose)
+        restoreRequest.value = 1
+        show(restoration)
+        compose.onNodeWithTag("restore-source-dismiss").performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("restore-source-cloud").assertDoesNotExist()
+        compose.runOnIdle { restoreRequest.value++ }
+        compose.onNodeWithTag("restore-source-zip").performScrollTo().performClick()
+        compose.onNodeWithTag("settings-restore").performClick()
+        compose.onNodeWithTag("restore-source-cloud").performScrollTo().performClick()
+        compose.onNodeWithTag("settings-cloud-list").assertExists()
+        assertEquals(listOf("openZip", "list"), events)
     }
 
     @Test fun normalBackupDetailsCanExpandAndCollapseWithoutHidingErrorsOrCallingBackup() {
         show()
         compose.onNodeWithTag("settings-backup-status").assertDoesNotExist()
-        compose.onNodeWithTag("settings-backup-summary").assertTextEquals("最近成功備份：2026-10-17 20:00")
+        compose.onNodeWithTag("settings-backup-summary").assertTextEquals("2026-10-17 20:00")
         compose.onNodeWithTag("settings-backup-alerts").assertIsDisplayed().assertTextEquals("網路連線失敗，恢復連線後會重試")
         openCloud()
         listItem("settings-cloud-list", hasTestTag("settings-backup-expand")).performClick()
@@ -59,13 +112,14 @@ class SettingsNavigationTest {
 
     @Test fun healthyBackupShowsOnlyRecentSuccessAndNewPendingStatusAppearsWhileCollapsed() {
         val normal = "每日 23:00（手機當地時間）\n下次預定：2026-10-21 23:00\n最近自動備份：2026-10-19 23:01\n最近手動備份：2026-10-20 12:00\n保留最近 2 個有備份的日期"
-        status.value = normal
+        status.value = BackupHealth(normal, zipTime = "2026-10-20 12:00", excelTime = "2026-10-20 12:01")
         show()
-        compose.onNodeWithTag("settings-backup-summary").assertTextEquals("最近成功備份：2026-10-20 12:00")
+        compose.onNodeWithTag("settings-backup-summary").assertTextEquals("2026-10-20 12:00")
+        compose.onNodeWithTag("settings-workbook-summary").assertTextEquals("2026-10-20 12:01")
         compose.onNodeWithTag("settings-backup-alerts").assertDoesNotExist()
         compose.onNodeWithTag("settings-backup-status").assertDoesNotExist()
         screenshot("backup-healthy")
-        compose.runOnIdle { status.value = normal + "\n待補傳：等待網路" }
+        compose.runOnIdle { status.value = status.value.copy(alerts = listOf(BackupAlert(BackupIssue.DELAY, "待補傳：等待網路"))) }
         compose.onNodeWithTag("settings-backup-alerts").assertTextEquals("待補傳：等待網路").assertIsDisplayed()
         compose.onNodeWithTag("settings-backup-status").assertDoesNotExist()
     }
@@ -110,7 +164,7 @@ class SettingsNavigationTest {
 
     @Test fun homeShowsFailureBackupAndDirectManagementAndUpdate() {
         show()
-        compose.onNodeWithTag("settings-backup-summary").assertIsDisplayed().assertTextEquals("最近成功備份：2026-10-17 20:00")
+        compose.onNodeWithTag("settings-backup-summary").assertIsDisplayed().assertTextEquals("2026-10-17 20:00")
         compose.onNodeWithTag("settings-backup-alerts").assertIsDisplayed()
         compose.onNodeWithTag("settings-backup-now").assertIsEnabled().performClick()
         listItem("settings-list", hasText("大小分類", substring = false)).performClick()
@@ -297,7 +351,8 @@ class SettingsNavigationTest {
             PocketFinanceTheme {
                 Surface(Modifier.fillMaxSize(), color = Ink) {
                     SettingsScreen(
-                        snapshot = snapshot.value, backupStatus = status.value, backupFiles = backupFiles.value,
+                        snapshot = snapshot.value, health = status.value, backupFiles = backupFiles.value,
+                        transfer = transfer.value, restoreRequest = restoreRequest.value,
                         busy = busy.value, connected = connected.value, dailyEnabled = dailyEnabled.value,
                         onCategories = { events += "categories" }, onFavorites = { events += "favorites" },
                         onQuickNames = { events += "quickNames" }, onTrash = { events += "trash" },

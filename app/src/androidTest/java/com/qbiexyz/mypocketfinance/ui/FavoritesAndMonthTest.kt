@@ -80,6 +80,49 @@ class FavoritesAndMonthTest {
         }
     }
 
+    @Test fun historyTemplateGetsAFreshIdAndKeepsTheAmountOnlyWhenRequested() {
+        val history = Transaction("receipt", "2026-09-09", TransactionType.EXPENSE, "早餐", 8_500,
+            fromAccountId = "cash", categoryId = "meal", note = "例行")
+        val templates = mutableListOf<Favorite>()
+        restoration.setContent {
+            PocketFinanceTheme {
+                TransactionEditor(fixture, null, null, true, false, false, null, {},
+                    { _, _ -> error("Creating a favorite must not post a transaction") },
+                    { templates += it }, {}, seed = history)
+            }
+        }
+        compose.onNodeWithTag("entry-date").assertDoesNotExist()
+        compose.onNodeWithTag("save-transaction").performClick()
+        compose.runOnIdle {
+            val template = templates.single()
+            assertNotEquals(history.id, template.id)
+            assertNull(template.amountMinor)
+            assertEquals(history.title, template.title)
+            assertEquals(history.fromAccountId, template.fromAccountId)
+            assertEquals(history.categoryId, template.categoryId)
+            assertEquals(history.note, template.note)
+        }
+        compose.onNodeWithTag("template-original-amount").performScrollTo().performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("save-transaction").performClick()
+        compose.runOnIdle { assertEquals(templates.first().copy(amountMinor = 8_500L), templates.last()) }
+    }
+
+    @Test fun dragMovesAFavoriteAcrossSeveralRowsInOneWrite() {
+        val moves = mutableListOf<Pair<String, Int>>()
+        compose.setContent {
+            PocketFinanceTheme {
+                FavoriteManager(fixture.favorites.take(3), false, {}, {}, {}, {}) { id, delta -> moves += id to delta }
+            }
+        }
+        compose.onNodeWithTag("favorite-sort").performClick()
+        val handle = compose.onNodeWithTag("favorite-drag-meal")
+        val from = handle.fetchSemanticsNode().boundsInRoot.center
+        val to = compose.onNodeWithTag("favorite-drag-transfer").fetchSemanticsNode().boundsInRoot.center
+        handle.performTouchInput { swipe(center, center + (to - from), durationMillis = 400) }
+        compose.runOnIdle { assertEquals(listOf("meal" to 2), moves) }
+    }
+
     @Test fun overwriteCancellationKeepsDraftAndConfirmedApplicationPreservesDateAndAmount() {
         render()
         compose.onNodeWithTag("entry-amount").performTextInput("88")
@@ -130,12 +173,18 @@ class FavoritesAndMonthTest {
         assertTrue(saved.isEmpty())
     }
 
-    @Test fun applyingToSplitCopyConfirmsAndDropsOnlyTheDraftParts() {
-        val draft = Transaction("draft", "2026-09-09", TransactionType.EXPENSE, "拆分草稿", 20_000, "card",
-            splits = listOf(TransactionSplit("one", "meal", 12_000), TransactionSplit("two", "drink", 8_000)))
-        render(seed = draft)
+    private fun splitCopy() = Transaction("draft", "2026-09-09", TransactionType.EXPENSE, "拆分草稿", 20_000, "card",
+        splits = listOf(TransactionSplit("one", "meal", 12_000), TransactionSplit("two", "drink", 8_000)))
+
+    @Test fun splitCopyCannotBeSavedAsAFavorite() {
+        render(seed = splitCopy())
         compose.onNodeWithTag("entry-more").performClick()
         compose.onNodeWithTag("entry-save-favorite").assertIsNotEnabled()
+    }
+
+    @Test fun applyingToSplitCopyConfirmsAndDropsOnlyTheDraftParts() {
+        val draft = splitCopy()
+        render(seed = draft)
         compose.onNodeWithTag("entry-apply-favorite").performClick()
         compose.onNodeWithTag("favorite-option-transfer").performClick()
         compose.onNodeWithText("將以「範本轉帳」取代目前內容與拆分項目，保留已選日期。").assertExists()
@@ -173,7 +222,6 @@ class FavoritesAndMonthTest {
     }
 
     private fun choose(id: String) {
-        compose.onNodeWithTag("entry-more").performClick()
         compose.onNodeWithTag("entry-apply-favorite").performClick()
         compose.onNodeWithTag("favorite-options").performScrollToNode(hasTestTag("favorite-option-$id"))
         compose.onNodeWithTag("favorite-option-$id").performClick()

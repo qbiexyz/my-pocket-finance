@@ -21,7 +21,9 @@ import kotlinx.coroutines.withContext
 internal fun NetWorthTrendSheet(snapshot: LedgerSnapshot, today: LocalDate, close: () -> Unit) {
     var months by rememberSaveable { mutableIntStateOf(6) }
     val hidden = LocalAmountsHidden.current
-    EditorSheet("月底淨資產", close) {
+    EditorSheet("淨資產", close, actions = { MoneyVisibilityButton("net-worth-privacy") }) {
+        TodayWorthBreakdown(snapshot, today)
+        SectionTitle("月底淨資產")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (period in listOf(6, 12)) FilterChip(months == period, { months = period },
                 label = { Text("近 ${period} 個月") }, modifier = Modifier.testTag("net-worth-period-$period"))
@@ -74,6 +76,56 @@ internal fun NetWorthTrendSheet(snapshot: LedgerSnapshot, today: LocalDate, clos
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TodayWorthBreakdown(snapshot: LedgerSnapshot, today: LocalDate) {
+    val hidden = LocalAmountsHidden.current
+    val worth = remember(snapshot, today) { runCatching { MonthEndNetWorth.today(snapshot, today) }.getOrNull() }
+    if (worth == null) {
+        Text("無法計算今日淨資產，請核對帳本。", color = Coral)
+        return
+    }
+    val total = worth.totalMinor
+    PlanningCard("today-worth-breakdown", compact = true) {
+        Text("今日淨資產 · $today", color = Muted, style = MaterialTheme.typography.labelLarge)
+        AmountText(when {
+            hidden -> "NT$ ••••"
+            total == null -> "待補資料"
+            else -> "NT$ ${estimatedTwd(total)}"
+        }, color = if (hidden || total != null) Paper else Caution, style = MaterialTheme.typography.headlineSmall)
+        HorizontalDivider()
+        // Sign the card contribution once. A negative debt is a credit to net worth.
+        val parts = listOf(
+            "存款與現金" to worth.depositsMinor,
+            "券商現金" to worth.brokerCashMinor?.toBigInteger(),
+            "持股市值" to worth.securitiesValueMinor?.toBigInteger(),
+            "信用卡未繳" to worth.cardDebtMinor?.negate(),
+            "待交割淨額" to worth.settlementsMinor
+        )
+        for ((label, amount) in parts) {
+            AdaptivePair(first = { slot ->
+                Text(label, slot, color = Muted, style = MaterialTheme.typography.bodyMedium)
+            }, second = { slot ->
+                Box(slot, contentAlignment = Alignment.CenterEnd) {
+                    AmountText(when {
+                        hidden -> "••••"
+                        amount == null -> "待確認"
+                        else -> money(amount)
+                    }, color = when {
+                        hidden -> Paper
+                        amount == null -> Caution
+                        amount.signum() < 0 -> Coral
+                        else -> Paper
+                    }, style = MaterialTheme.typography.bodyMedium)
+                }
+            })
+        }
+        if (worth.unknownSettlement) Text("美股台幣交割金額待確認", color = Caution, style = MaterialTheme.typography.bodySmall)
+        if (worth.missingQuotes.isNotEmpty()) Text("缺估值或匯率 · ${worth.missingQuotes.joinToString("、")}", color = Caution, style = MaterialTheme.typography.bodySmall)
+        if (worth.estimatedFromTrade.isNotEmpty()) Text("暫用成交價 · ${worth.estimatedFromTrade.joinToString("、")}", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("各項按正負合計，總額四捨五入至元。", color = Muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 

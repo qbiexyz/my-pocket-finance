@@ -67,23 +67,34 @@ internal fun BudgetsPanel(snapshot: LedgerSnapshot, busy: Boolean, feedback: Str
                 result.fold(onSuccess = { breakdown ->
                     val progress = breakdown.posted
                     val full = breakdown.withScheduled
-                    LinearProgressIndicator(progress = { (progress.spentMinor.toDouble() / budget.limitMinor).coerceIn(0.0, 1.0).toFloat() }, modifier = Modifier.fillMaxWidth(), color = if (progress.remainingMinor < 0) Coral else Accent)
+                    val estimated = full.spentMinor.toBigInteger() + full.plannedMinor.toBigInteger()
+                    val projectedRemaining = budget.limitMinor.toBigInteger() - estimated
+                    PlanningProgress(progress.spentMinor, budget.limitMinor,
+                        if (progress.remainingMinor < 0) Coral else Accent, estimated)
                     TextButton(onClick = { onTransactions(budget) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("budget-transactions-${budget.id}"), contentPadding = PaddingValues(0.dp)) {
                         AdaptivePair(Modifier.weight(1f),
                             first = { Text("已支出 ${format(progress.spentMinor)}", it, color = Paper) },
-                            second = { Text("剩餘 ${format(progress.remainingMinor)}", it, color = balanceColor(progress.remainingMinor), fontWeight = FontWeight.SemiBold) })
+                            second = { Text("剩餘 ${format(progress.remainingMinor)}", it, color = if (LocalAmountsHidden.current) Paper else balanceColor(progress.remainingMinor), fontWeight = FontWeight.SemiBold) })
                         Icon(Icons.Default.ChevronRight, "查看預算支出交易", tint = Muted)
                     }
                     if (full.spentMinor != progress.spentMinor)
                         Text("含預登 ${format(full.spentMinor)} · 剩餘 ${format(full.remainingMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    if (progress.plannedMinor != 0L) Text("預計支出 ${format(progress.plannedMinor)}（尚未入帳）", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (progress.plannedMinor != 0L) {
+                        val hidden = LocalAmountsHidden.current
+                        val label = if (full.spentMinor == progress.spentMinor) "預計剩餘" else "含預登與固定支出後預計剩餘"
+                        Text("預計支出 ${format(progress.plannedMinor)}（尚未入帳）", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("$label ${if (hidden) "••••" else money(projectedRemaining)}",
+                            Modifier.testTag("budget-projected-${budget.id}"),
+                            color = if (hidden) Muted else if (projectedRemaining.signum() < 0) Coral else Accent,
+                            fontWeight = FontWeight.SemiBold)
+                    }
                     if (breakdown.possibleManualMinor.signum() > 0) Text("固定支出已有相符交易，未重複預計。請到固定收支核對。", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }, onFailure = { Text(it.message ?: "無法計算預算", color = Coral) })
 
             }
         }
         item { ExpandableDetails("預算計算方式", "budget-rules") {
-            Text("已支出與剩餘只算到今天，預登另列。退款沖減退款當月，轉帳與繳卡費不計入。預計支出只列當月尚未處理的固定支出，排除相符手填交易，未從剩餘額扣除。每月獨立計算。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("實色是截至今天的支出，淡色是預登及待付固定支出帶來的預計增量。預計剩餘排除已有相符交易的固定支出，未入帳款項不改變目前剩餘額。退款沖減退款當月，轉帳與繳卡費不計入。每月獨立計算。", color = Muted, style = MaterialTheme.typography.bodySmall)
         } }
     }
     editing?.let { id -> BudgetEditor(snapshot, monthText, snapshot.planning.budgets.find { it.id == id }, busy, feedback, { editing = null }, onSave) }

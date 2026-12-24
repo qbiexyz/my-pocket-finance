@@ -17,6 +17,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.qbiexyz.mypocketfinance.FinanceViewModel
 import com.qbiexyz.mypocketfinance.ai.*
 import com.qbiexyz.mypocketfinance.backup.BackupManager
+import com.qbiexyz.mypocketfinance.backup.BackupAlert
+import com.qbiexyz.mypocketfinance.backup.BackupHealth
+import com.qbiexyz.mypocketfinance.backup.BackupIssue
 import com.qbiexyz.mypocketfinance.core.*
 import com.qbiexyz.mypocketfinance.data.LedgerRepository
 import kotlinx.coroutines.runBlocking
@@ -271,17 +274,15 @@ class AiAndFavoritesIntegrationTest {
     }
 
     @Test fun backupBadgeDistinguishesTransientWaitingFromFailuresAndClearsOnRecovery() {
-        val normal = "每日 23:00（依手機當地時間）\n最近自動備份：2026-11-06 23:00\n下次預定：2026-11-07 23:00"
-        assertFalse(backupNeedsAttention(normal))
-        assertFalse(backupNeedsAttention("每日備份尚未啟用"))
-        assertFalse(backupNeedsAttention("尚未連線 pCloud"))
-        assertFalse(backupNeedsAttention("$normal\n待補傳：原預定 2026-11-06 23:00，等待網路／系統允許"))
-        assertTrue(backupNeedsAttention("$normal\n已超過 48 小時沒有成功自動備份，請確認排程與背景執行"))
-        assertTrue(backupNeedsAttention("$normal\n連線未完成：請確認設定"))
-        assertTrue(backupNeedsAttention("$normal\n備份未完成：請重試"))
-        assertTrue(backupNeedsAttention("$normal\n備份已成功，舊檔清理未完成；下次成功備份後重試"))
-        assertFalse(backupNeedsAttention(normal))
-        assertEquals("最近成功備份：2026-11-06 23:00", backupStatusSummary(normal, true).summary)
+        val normal = BackupHealth("每日備份尚未啟用")
+        assertFalse(normal.needsAttention)
+        assertFalse(BackupHealth("尚未連線 pCloud").needsAttention)
+        // The badge depends on structured cause, even if a message changes or contains misleading words.
+        BackupIssue.entries.forEach { cause ->
+            val health = normal.copy(alerts = listOf(BackupAlert(cause, "備份未完成：測試文案")))
+            assertEquals(cause != BackupIssue.DELAY, health.needsAttention)
+            assertFalse(health.copy(alerts = emptyList()).needsAttention)
+        }
         val status = context.getSharedPreferences("native_backup_status", Context.MODE_PRIVATE)
         status.edit().putString("connection_error", "合成連線失敗，請重試").commit()
         renderApp()

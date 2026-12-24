@@ -1,8 +1,11 @@
 package com.qbiexyz.mypocketfinance.ui
 
 import android.content.Context
+import androidx.core.content.edit
 import android.content.SharedPreferences
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -51,6 +54,39 @@ internal data class FilterShortcut(
     }
 }
 
+// Keep only labels of explicitly saved shortcuts. Free-form search text is never logged.
+private fun recent(context: Context) = context.getSharedPreferences("recent_saved_filters", Context.MODE_PRIVATE)
+private fun recentLabels(context: Context) = (0..2).mapNotNull { recent(context).getString(it.toString(), null) }
+private fun rememberApplied(context: Context, label: String) {
+    val names = (listOf(label) + recentLabels(context)).distinct().take(3)
+    recent(context).edit {
+        clear()
+        names.forEachIndexed { index, name -> putString(index.toString(), name) }
+    }
+}
+
+@Composable
+internal fun RecentShortcuts(snapshot: LedgerSnapshot, onApply: (TransactionFilter) -> Unit) {
+    val context = LocalContext.current
+    val dismiss = inputDismissAction()
+    val choices = remember(snapshot.accounts, snapshot.categories) {
+        val prefs = context.getSharedPreferences("transaction_filter_shortcuts", Context.MODE_PRIVATE)
+        recentLabels(context).mapNotNull { label ->
+            runCatching {
+                val raw = prefs.getString(label, null) ?: return@runCatching null
+                Json.decodeFromString(FilterShortcut.serializer(), raw).resolve(snapshot)?.let { label to it }
+            }.getOrNull()
+        }
+    }
+    if (choices.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        item { Text("最近篩選", color = Muted, style = MaterialTheme.typography.labelMedium) }
+        items(choices, key = { it.first }) { (name, filter) ->
+            AssistChip(onClick = { rememberApplied(context, name); onApply(filter); dismiss() },
+                label = { Text(name) }, modifier = Modifier.testTag("recent-filter-$name"))
+        }
+    }
+}
+
 @Composable
 internal fun FilterShortcutsPage(snapshot: LedgerSnapshot, current: FilterShortcut, onApply: (TransactionFilter) -> Unit) {
     val context = LocalContext.current
@@ -76,7 +112,7 @@ internal fun FilterShortcutsPage(snapshot: LedgerSnapshot, current: FilterShortc
             runCatching { Json.decodeFromString(FilterShortcut.serializer(), raw as String).resolve(snapshot) }.getOrNull()
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).clickable(enabled = resolved != null, role = Role.Button) { resolved?.let(onApply) }
+            Column(Modifier.weight(1f).clickable(enabled = resolved != null, role = Role.Button) { resolved?.let { rememberApplied(context, label); onApply(it) } }
                 .testTag("apply-shortcut-$label").heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.Center) {
                 Text(label)
@@ -95,14 +131,19 @@ internal fun FilterShortcutsPage(snapshot: LedgerSnapshot, current: FilterShortc
                 supportingText = if (exists) ({ Text("已有同名捷徑") }) else null)
         }, confirmButton = {
             TextButton(enabled = label.isNotEmpty() && !exists, onClick = {
-                if (!prefs.contains(label)) prefs.edit().putString(label, Json.encodeToString(FilterShortcut.serializer(), current)).apply()
+                if (!prefs.contains(label)) prefs.edit { putString(label, Json.encodeToString(FilterShortcut.serializer(), current)) }
                 naming = false
             }) { Text("儲存") }
         }, dismissButton = { TextButton(onClick = { naming = false }) { Text("取消") } })
     }
     deleting?.let { label ->
         AlertDialog(onDismissRequest = { deleting = null }, title = { Text("刪除「$label」捷徑？") },
-            confirmButton = { TextButton(onClick = { prefs.edit().remove(label).apply(); deleting = null }) { Text("刪除") } },
+            confirmButton = { TextButton(onClick = {
+                prefs.edit { remove(label) }
+                val history = recent(context)
+                val key = (0..2).map { it.toString() }.firstOrNull { history.getString(it, null) == label }
+                if (key != null) history.edit { remove(key) }
+                deleting = null }) { Text("刪除") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } })
     }
 }

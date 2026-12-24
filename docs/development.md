@@ -6,7 +6,7 @@
 
 ```sh
 ./gradlew :core:test :app:assembleDebug :app:lintDebug
-./gradlew :app:assembleDebugAndroidTest
+./gradlew :app:testDebugUnitTest :app:assembleDebugAndroidTest
 ```
 
 Windows 可換成 gradlew.bat。首次執行需要網路下載相依套件。CI 只進行核心測試、Debug 編譯與 Lint。Android 儀器測試會修改測試資料庫與設定，只應在拋棄式測試模擬器跑，請勿指向日用手機。

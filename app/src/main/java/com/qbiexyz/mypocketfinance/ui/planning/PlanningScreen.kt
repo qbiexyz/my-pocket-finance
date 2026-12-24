@@ -2,19 +2,30 @@
 
 package com.qbiexyz.mypocketfinance.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,6 +49,7 @@ internal fun PlanningScreen(
     onTransaction: (Transaction) -> Unit = {}
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    val panelState = rememberSaveableStateHolder()
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { PageHeading("規劃") { MoneyVisibilityButton("planning-privacy") } }
         TabRow(selectedTabIndex = tab, containerColor = Ink) {
@@ -46,10 +58,12 @@ internal fun PlanningScreen(
             }
         }
         feedback?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("planning-feedback"), color = Coral, style = MaterialTheme.typography.bodySmall) }
-        when (tab) {
-            0 -> RecurringPanel(snapshot, busy, feedback, onSaveRule, onConfirm, onSkip, onRequestNotifications, notificationsEnabled, onUndoSkip, onTransaction)
-            1 -> BudgetsPanel(snapshot, busy, feedback, onSaveBudget, onDeleteBudget, onCopyBudgets, onBudgetTransactions)
-            2 -> GoalsPanel(snapshot, busy, feedback, onSaveGoal, onAllocate, onDeleteGoal)
+        panelState.SaveableStateProvider(tab) {
+            when (tab) {
+                0 -> RecurringPanel(snapshot, busy, feedback, onSaveRule, onConfirm, onSkip, onRequestNotifications, notificationsEnabled, onUndoSkip, onTransaction)
+                1 -> BudgetsPanel(snapshot, busy, feedback, onSaveBudget, onDeleteBudget, onCopyBudgets, onBudgetTransactions)
+                2 -> GoalsPanel(snapshot, busy, feedback, onSaveGoal, onAllocate, onDeleteGoal)
+            }
         }
     }
 }
@@ -74,9 +88,36 @@ internal fun requireFormDate(value: String, label: String): LocalDate {
 
 @Composable
 internal fun PlanningSectionToggle(label: String, expanded: Boolean, tag: String, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "展開箭頭")
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag).semantics { stateDescription = if (expanded) "已展開" else "已收合" }.clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
+        Icon(Icons.Default.ExpandMore, null, Modifier.rotate(angle), tint = Muted)
+    }
+}
+
+/** Only the solid, posted portion is progress. The lighter portion is a projection. */
+@Composable
+internal fun PlanningProgress(
+    postedMinor: Long, limitMinor: Long, postedColor: Color = Accent,
+    projectedMinor: java.math.BigInteger = postedMinor.toBigInteger()
+) {
+    val track = Modifier.fillMaxWidth().height(8.dp)
+    // Do not expose a balance ratio through shape or accessibility while amounts are masked.
+    if (LocalAmountsHidden.current) {
+        Spacer(track)
+        return
+    }
+    fun fraction(value: Number) = (value.toDouble() / limitMinor).coerceIn(0.0, 1.0).toFloat()
+    val posted = fraction(postedMinor)
+    val solid by animateFloatAsState(posted, tween(180), label = "目前進度")
+    val projected by animateFloatAsState(fraction(projectedMinor), tween(180), label = "預計進度")
+    val background = MaterialTheme.colorScheme.surfaceVariant
+    Canvas(track.clip(RoundedCornerShape(4.dp)).semantics {
+        progressBarRangeInfo = ProgressBarRangeInfo(posted, 0f..1f)
+    }) {
+        drawRect(background)
+        drawRect(Accent.copy(alpha = .36f), size = Size(size.width * projected, size.height))
+        drawRect(postedColor, size = Size(size.width * solid, size.height))
     }
 }
 

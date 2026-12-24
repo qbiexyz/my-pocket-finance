@@ -143,6 +143,7 @@ class PlanningWorkflowTest {
         compose.onNodeWithTag("planning-tab-1").performClick()
         listItem("budgets-list", "budget-total").assert(hasAnyDescendant(hasText("已支出 100") and hasText("剩餘 1,900")))
         compose.onNodeWithTag("budget-total").assert(hasAnyDescendant(hasText("預計支出 120（尚未入帳）")))
+        compose.onNodeWithTag("budget-projected-total").assertTextEquals("預計剩餘 1,780")
         listItem("budgets-list", "copy-budgets").performClick()
         compose.onNodeWithTag("submit-copy-budgets").performClick()
         awaitClosed { ledger().planning.budgets.any { it.month == month.toString() && it.major == "交通" } }

@@ -59,7 +59,7 @@ internal fun GoalsPanel(snapshot: LedgerSnapshot, busy: Boolean, feedback: Strin
                     PlanningCardActions("goal-${goal.id}", !busy, { editing = goal.id }, { deleting = goal; deleteSubmitted = false })
                 }
                 Text("已分配 ${format(goal.allocatedMinor)} / 目標 ${format(goal.targetMinor)}", color = Paper)
-                LinearProgressIndicator(progress = { (goal.allocatedMinor.toDouble() / goal.targetMinor).coerceIn(0.0, 1.0).toFloat() }, modifier = Modifier.fillMaxWidth())
+                PlanningProgress(goal.allocatedMinor, goal.targetMinor, if (goal.allocatedMinor >= goal.targetMinor) Mint else Accent)
                 // Validated positive target and non-negative allocation keep subtraction within Long.
                 val remaining = (goal.targetMinor - goal.allocatedMinor).coerceAtLeast(0L)
                 AdaptivePair(first = { slot ->

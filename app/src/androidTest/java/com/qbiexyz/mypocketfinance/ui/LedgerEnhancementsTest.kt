@@ -108,7 +108,10 @@ class LedgerEnhancementsTest {
         compose.onNodeWithContentDescription("付款帳戶").performScrollTo().assert(hasText("現金"))
         compose.onNodeWithContentDescription("關閉").performClick()
         nav("總覽")
-        listItem("overview-list", hasText("常用現金餐飲", substring = false)).performClick()
+        compose.onNodeWithText("常用現金餐飲", substring = false).assertDoesNotExist()
+        compose.onNodeWithTag("entry-fab").performClick()
+        compose.onNodeWithTag("entry-apply-favorite").performClick()
+        compose.onNodeWithTag("favorite-option-fav").assert(hasText("常用現金餐飲")).performClick()
         compose.onNodeWithContentDescription("付款帳戶").performScrollTo().assert(hasText("現金"))
         field("金額").assertTextContains("123.00")
     }

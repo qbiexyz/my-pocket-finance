@@ -3,6 +3,8 @@
 package com.qbiexyz.mypocketfinance.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -60,11 +62,14 @@ internal fun PageHeading(title: String, action: (@Composable () -> Unit)? = null
 }
 
 @Composable
-internal fun MoneyStat(label: String, amount: Long, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = Paper) {
+internal fun MoneyStat(label: String, amount: Long, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = Paper, drillDown: Boolean = false) {
     val format = moneyFormatter()
     Column(modifier) {
-        Text(label, color = Muted, style = MaterialTheme.typography.labelMedium)
-        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Muted, style = MaterialTheme.typography.labelMedium)
+            if (drillDown) Icon(Icons.Default.ChevronRight, null, Modifier.size(18.dp), tint = Accent)
+        }
+        Spacer(Modifier.height(4.dp))
         AmountText(format(amount), color = color, style = MaterialTheme.typography.titleLarge)
     }
 }
@@ -80,12 +85,12 @@ internal fun SectionTitle(title: String, action: (@Composable () -> Unit)? = nul
 @Composable
 internal fun ExpandableDetails(label: String, tag: String, content: @Composable () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Column {
+    Column(Modifier.animateContentSize(tween(MOTION_MS))) {
         TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .testTag(tag).semantics { stateDescription = if (expanded) "已展開" else "已收合" },
             contentPadding = PaddingValues(horizontal = 0.dp)) {
             Text(label, Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.labelMedium)
-            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Muted)
+            DisclosureArrow(expanded)
         }
         if (expanded) content()
     }
@@ -102,7 +107,7 @@ internal fun EmptyState(title: String, description: String, icon: ImageVector) {
 
 @Composable
 internal fun EditorSheet(title: String, onClose: () -> Unit, closeEnabled: Boolean = true, footer: (@Composable () -> Unit)? = null, actions: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(onDismissRequest = { if (closeEnabled) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {

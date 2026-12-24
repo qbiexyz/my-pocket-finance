@@ -28,6 +28,7 @@ import com.qbiexyz.mypocketfinance.backup.BackupContent
 import com.qbiexyz.mypocketfinance.backup.LocalStatus
 import com.qbiexyz.mypocketfinance.backup.FolderStatus
 import com.qbiexyz.mypocketfinance.backup.CloudProgress
+import com.qbiexyz.mypocketfinance.backup.CloudTask
 import com.qbiexyz.mypocketfinance.backup.hasLedger
 import com.qbiexyz.mypocketfinance.backup.BackupCrypto
 import com.qbiexyz.mypocketfinance.core.*
@@ -46,7 +47,7 @@ private enum class SettingsPage(val title: String) {
 
 @Composable
 internal fun SettingsScreen(
-    snapshot: LedgerSnapshot, backupStatus: String, backupFiles: List<String>, busy: Boolean,
+    snapshot: LedgerSnapshot, health: BackupHealth, backupFiles: List<String>, busy: Boolean,
     connected: Boolean, dailyEnabled: Boolean,
     onCategories: () -> Unit, onFavorites: () -> Unit, onQuickNames: () -> Unit, onTrash: () -> Unit,
     appUpdate: AppUpdateUiState, onCheckUpdate: () -> Unit, onDownloadUpdate: () -> Unit,
@@ -60,32 +61,45 @@ internal fun SettingsScreen(
     autoEntryKeyboard: Boolean = true,
     onAutoEntryKeyboard: (Boolean) -> Unit = {},
     onAiSettings: () -> Unit = {}, backupAttentionRequest: Int = 0,
-    health: BackupHealth? = null, thresholdMinor: Long = CashForecast.DEFAULT_THRESHOLD_MINOR,
+    thresholdMinor: Long = CashForecast.DEFAULT_THRESHOLD_MINOR,
     onThreshold: (Long) -> Unit = {},
     localStatus: LocalStatus = LocalStatus(), localSaving: Boolean = false, onSaveLocal: () -> Unit = {},
     onLocalVersion: (String) -> Unit = {}, cloudJob: String? = null, publicClientConfigured: Boolean = false,
     folder: FolderStatus = FolderStatus(), savingZip: Boolean = false, transfer: CloudProgress? = null,
     onPickFolder: () -> Unit = {}, onSaveZip: () -> Unit = {}, onLatestZip: () -> Unit = {},
-    onPickZip: () -> Unit = {}, onForgetFolder: () -> Unit = {}, onTestBackup: () -> Unit = {}
+    onPickZip: () -> Unit = {}, onForgetFolder: () -> Unit = {}, onTestBackup: () -> Unit = {},
+    restoreRequest: Int = 0
 ) {
     val cloudBusy = busy || cloudJob != null || transfer != null
-    val linked = connected && health?.reconnect != true
-    val cloudLedger = health?.cloudLedger
+    val linked = connected && !health.reconnect
+    val cloudLedger = health.cloudLedger
     val pending by produceState(false, snapshot, linked, cloudLedger) {
         value = linked && cloudLedger != null && withContext(Dispatchers.Default) {
             BackupContent.of(snapshot).ledger != cloudLedger
         }
     }
-    val summary = remember(health, backupStatus, dailyEnabled) {
-        if (health == null) backupStatusSummary(backupStatus, dailyEnabled)
-        else BackupStatusSummary(health.summary, health.alerts.filterNot { it == "每日備份尚未啟用" })
-    }
     val dailyTime = "%02d:%02d".format(Locale.ROOT, backupTimeMinutes / 60, backupTimeMinutes % 60)
+    val cloudInfo = when {
+        health.reconnect -> "授權失效，請重新連線"
+        !connected -> "尚未連線"
+        dailyEnabled -> "ZIP 與 Excel · 未加密 · 每日 $dailyTime"
+        else -> "ZIP 與 Excel · 未加密 · 僅手動備份"
+    }
     val homeScroll = rememberLazyListState()
     val cloudScroll = rememberLazyListState()
     val filesScroll = rememberLazyListState()
     var page by rememberSaveable { mutableStateOf(SettingsPage.HOME) }
     var consumedAttention by rememberSaveable { mutableIntStateOf(0) }
+    var consumedRestore by rememberSaveable { mutableIntStateOf(0) }
+    var chooseRestore by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(restoreRequest) {
+        if (restoreRequest > 0 && consumedRestore != restoreRequest) {
+            consumedRestore = restoreRequest
+            page = SettingsPage.HOME
+            chooseRestore = true
+            homeScroll.scrollToItem(0)
+        }
+    }
     LaunchedEffect(backupAttentionRequest) {
         if (backupAttentionRequest > 0 && consumedAttention != backupAttentionRequest) {
             consumedAttention = backupAttentionRequest
@@ -104,7 +118,29 @@ internal fun SettingsScreen(
         timeDialog = false
         onBackupTime(hour, minute)
     }
-    if (authorize) PCloudConnectionDialog(publicClientConfigured, health?.clientId, health?.directory, { authorize = false }) { id, folderName ->
+    if (chooseRestore) RestoreSourceDialog(
+        linked, cloudBusy, busy || savingZip, busy || localSaving, folder.folder != null,
+        close = { chooseRestore = false },
+        cloud = {
+            chooseRestore = false
+            page = SettingsPage.CLOUD
+            if (linked) {
+                cloudScroll.requestScrollToItem(2)
+                onListBackups()
+            } else {
+                cloudScroll.requestScrollToItem(0)
+                authorize = true
+            }
+        },
+        pick = { chooseRestore = false; onPickZip() },
+        latest = { chooseRestore = false; onLatestZip() },
+        local = {
+            chooseRestore = false
+            page = SettingsPage.FILES
+            filesScroll.requestScrollToItem(1)
+        }
+    )
+    if (authorize) PCloudConnectionDialog(publicClientConfigured, health.clientId, health.directory, { authorize = false }) { id, folderName ->
         authorize = false
         onConnect(id, folderName)
     }
@@ -140,13 +176,14 @@ internal fun SettingsScreen(
                 item { PageHeading("設定") }
                 item {
                     SettingsPanel {
-                        SettingsRow(Icons.Default.CloudQueue, "pCloud 備份與還原", null,
+                        SettingsRow(Icons.Default.CloudQueue, "pCloud 備份與還原", cloudInfo,
                             { page = SettingsPage.CLOUD }, modifier = Modifier.testTag("settings-open-cloud"))
-                        CloudSummary(summary, pending, transfer, cloudJob)
-                        if (linked) SettingsHint("ZIP 與 Excel · 未加密 · " + if (dailyEnabled) "每日 $dailyTime" else "僅手動備份")
-                        BackupActions(linked, cloudBusy, health?.reconnect == true, onBackup, { authorize = true },
-                            folder, busy || savingZip, onPickFolder, onSaveZip)
-                        SettingsHint(localStatus.files.firstOrNull()?.let { "App 內自動備份　${it.label}" } ?: "App 內自動備份 · 帳本異動後加密保存")
+                        CloudSummary(health, linked, pending, transfer, cloudJob)
+                        BackupActions(linked, cloudBusy, health, transfer?.step != null, onBackup,
+                            { authorize = true }, { chooseRestore = true }, folder, busy, savingZip, onPickFolder, onSaveZip)
+                        SettingsRow(Icons.Default.FolderOpen, "檔案匯入與匯出",
+                            localStatus.files.firstOrNull()?.let { "App 內自動備份 · ${it.label}" } ?: "手機 ZIP、本機版本與舊版還原",
+                            { page = SettingsPage.FILES }, modifier = Modifier.testTag("settings-open-files"))
                         localStatus.error?.let { Text(it, color = Coral, style = MaterialTheme.typography.bodySmall) }
                         folder.warning?.let { Text(it, color = Caution, style = MaterialTheme.typography.bodySmall) }
                     }
@@ -154,7 +191,7 @@ internal fun SettingsScreen(
                 item {
                     SettingsGroup("帳本管理") {
                         SettingsRow(Icons.Default.Bookmarks, "常用項目", "帶入帳戶、分類與金額", onFavorites, !busy)
-                        SettingsRow(Icons.AutoMirrored.Filled.ShortText, "常用名稱", "快速填入交易名稱", onQuickNames, !busy)
+                        SettingsRow(Icons.AutoMirrored.Filled.ShortText, "常用名稱", "帶入名稱與記住的分類、付款帳戶", onQuickNames, !busy)
                         SettingsRow(Icons.Default.Category, "大小分類", null, onCategories, !busy)
                         SettingsRow(Icons.Default.DeleteOutline, "垃圾桶", "${snapshot.trash.size} 筆交易 · 保留 30 天", onTrash, !busy)
                     }
@@ -170,8 +207,6 @@ internal fun SettingsScreen(
                 }
                 item {
                     SettingsGroup("資料與應用程式") {
-                        SettingsRow(Icons.Default.FolderOpen, "檔案匯入與匯出", "手機 ZIP、本機版本與舊版還原",
-                            { page = SettingsPage.FILES }, modifier = Modifier.testTag("settings-open-files"))
                         SettingsRow(Icons.Default.AutoAwesome, "AI 設定", "OpenAI 金鑰、模型與連線測試",
                             onAiSettings, modifier = Modifier.testTag("settings-ai"))
                         SettingsRow(Icons.Default.PrivacyTip, "隱私與帳本資訊", null, { page = SettingsPage.PRIVACY },
@@ -188,14 +223,10 @@ internal fun SettingsScreen(
             ) {
                 item {
                     SettingsPanel {
-                        CloudConnection(health, linked, cloudBusy, onBackup, { authorize = true }, { disconnect = true })
-                        CloudSummary(summary, pending, transfer, cloudJob)
-                        if (linked) {
-                            SettingsHint("財務分析.xlsx　${health?.excelTime ?: "尚未更新"}")
-                            health?.lastCheck?.let { SettingsHint(it) }
-                            health?.excelError?.takeUnless { message -> summary.alerts.any { message in it } }
-                                ?.let { Text("分析檔待更新 · $it", color = Caution) }
-                        }
+                        CloudConnection(health, linked, cloudBusy, transfer?.step != null,
+                            onBackup, { authorize = true }, { disconnect = true })
+                        CloudSummary(health, linked, pending, transfer, cloudJob, detailed = true)
+                        if (linked) health.lastCheck?.let { SettingsHint(it) }
                     }
                 }
                 item {
@@ -215,14 +246,18 @@ internal fun SettingsScreen(
                         SettingsHint("依台北時間排列。選取 ZIP 後先驗證並預覽，確認後才會替換帳本。")
                         OutlinedButton(onClick = onListBackups, enabled = !cloudBusy && linked,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings-list-backups")) {
-                            Text("讀取版本")
+                            Text(when (transfer?.task) {
+                                CloudTask.LIST -> "正在讀取版本…"
+                                CloudTask.RESTORE -> "正在下載並驗證帳本…"
+                                else -> "讀取版本"
+                            })
                         }
                     }
                 }
                 if (linked) items(backupFiles.filterNot { it == FinanceViewModel.LOCAL_SAFETY }, key = { it }) { path ->
                     CloudVersion(path, backupDetails[path], !cloudBusy) { onRemoteRestore(path) }
                 }
-                item { CloudDiagnostics(health, backupStatus, linked, cloudBusy, onTestBackup) }
+                item { CloudDiagnostics(health, linked, cloudBusy, onTestBackup) }
             }
             SettingsPage.FILES -> LazyColumn(
                 state = filesScroll, modifier = Modifier.weight(1f).testTag("settings-files-list"),

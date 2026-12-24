@@ -1,11 +1,13 @@
 package com.qbiexyz.mypocketfinance.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -28,7 +31,6 @@ private fun percent(value: Long, total: Long) = value.toBigDecimal().movePointRi
 internal fun HoldingsMix(portfolio: Portfolio) {
     val holdings = remember(portfolio) { portfolio.positions.filter { it.shares > 0 }.sortedBy { it.symbol } }
     if (holdings.isEmpty()) return
-    HorizontalDivider()
     if (LocalAmountsHidden.current) {
         Text("持股比重已隱藏", color = Muted, style = MaterialTheme.typography.labelMedium)
         return
@@ -47,12 +49,13 @@ internal fun HoldingsMix(portfolio: Portfolio) {
         }
     }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(160), label = "持股比重")
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { expanded = !expanded }
         .semantics { stateDescription = if (expanded) "已展開" else "已收合" }
         .testTag("investment-mix").heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("持股比重", Modifier.weight(1f), color = Paper, style = MaterialTheme.typography.labelLarge)
-            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = Muted)
+            Icon(Icons.Default.ExpandMore, null, modifier = Modifier.rotate(angle), tint = Muted)
         }
         Text(summary, color = Muted, style = MaterialTheme.typography.bodySmall)
         if (total != null && taiwanValue != null) {
@@ -62,8 +65,8 @@ internal fun HoldingsMix(portfolio: Portfolio) {
             }
         }
     }
-    if (expanded) {
-        holdings.forEach { position ->
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(180)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (expanded) holdings.forEach { position ->
             val us = position.us
             val value = position.marketValueMinor
             val ratio = when {

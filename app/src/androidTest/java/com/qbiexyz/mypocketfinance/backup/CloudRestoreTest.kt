@@ -43,8 +43,10 @@ class CloudRestoreTest {
     private class Drive : CloudDrive {
         private var serial = 0L
         var failExcel = false
+        var interruptExcel = false
         var expired = false
         val written = mutableListOf<String>()
+        val stepsOnRename = mutableListOf<BackupStep?>()
         val files = mutableMapOf<CloudFile, ByteArray>()
         override fun validate() = Unit
         override fun list(): List<CloudFile> {
@@ -57,6 +59,8 @@ class CloudRestoreTest {
             return file
         }
         override fun rename(file: CloudFile, name: String, replace: CloudFile?): CloudFile {
+            stepsOnRename += BackupDiagnostics.progress.value?.step
+            if (name == CloudArchiveStore.WORKBOOK && interruptExcel) throw kotlinx.coroutines.CancellationException("測試中斷")
             if (name == CloudArchiveStore.WORKBOOK && failExcel) throw CloudException("測試失敗", retryable = true)
             if (replace != null) check(files.remove(replace) != null)
             written += name
@@ -109,6 +113,11 @@ class CloudRestoreTest {
         assertFalse(manager.dailyEnabled())
         val path = manager.backupNow()
         assertEquals(listOf(path, CloudArchiveStore.WORKBOOK), drive.written)
+        assertEquals(listOf(BackupStep.ZIP, BackupStep.WORKBOOK), drive.stepsOnRename)
+        assertNull(BackupDiagnostics.progress.value)
+        assertEquals("2026-12-21 10:00", manager.health().zipTime)
+        assertEquals(manager.health().zipTime, manager.health().excelTime)
+        assertFalse(manager.health().excelBehind)
         assertEquals(listOf(path), manager.listBackupDetails().map { it.name })
         repository.replace(LedgerSnapshot(), requireEmpty = false)
         assertEquals(fixture.transactions, manager.download(path).transactions)
@@ -154,6 +163,9 @@ class CloudRestoreTest {
         clock.now = clock.now.plus(1, ChronoUnit.DAYS)
         val next = checkNotNull(manager.backupIfDue())
         assertNotEquals(first, next)
+        assertEquals("2026-12-28 10:00", manager.health().zipTime)
+        assertEquals("2026-12-21 10:00", manager.health().excelTime)
+        assertFalse(manager.health().retryBackup)
         assertEquals(listOf(first, CloudArchiveStore.WORKBOOK, next), drive.written)
         assertEquals(quotes.prices, manager.download(next).closeHistory.prices)
         clock.now = clock.now.plus(7, ChronoUnit.DAYS)
@@ -176,12 +188,47 @@ class CloudRestoreTest {
         assertTrue(runCatching { manager.backupNow() }.exceptionOrNull() is CloudException)
         assertTrue(manager.health().needsAttention)
         assertNotNull(manager.health().excelError)
+        assertTrue(manager.health().retryBackup)
+        assertTrue(manager.health().excelBehind)
+        assertEquals("2026-12-21 10:00", manager.health().zipTime)
+        assertNull(manager.health().excelTime)
+        assertEquals(BackupIssue.EXCEL, manager.health().alerts.single().issue)
+        assertNull(BackupDiagnostics.progress.value)
         assertEquals(1, manager.listBackupDetails().size)
         drive.failExcel = false
         val path = manager.backupNow()
         assertEquals(listOf(path, CloudArchiveStore.WORKBOOK), drive.written)
         assertNull(manager.health().excelError)
         assertFalse(manager.health().needsAttention)
+        assertFalse(manager.health().retryBackup)
+        assertFalse(manager.health().excelBehind)
+        assertEquals(listOf(BackupStep.ZIP, BackupStep.WORKBOOK, BackupStep.WORKBOOK), drive.stepsOnRename)
+    }
+
+    @Test fun changeBetweenAttemptsNeedsNewArchiveBeforeRetryingReport() = runBlocking {
+        drive.failExcel = true
+        assertTrue(runCatching { manager.backupNow() }.exceptionOrNull() is CloudException)
+        val changed = fixture.copy(transactions = emptyList())
+        repository.replace(changed, requireEmpty = false)
+        drive.failExcel = false
+        val path = manager.backupNow()
+        assertEquals(listOf(path, path, CloudArchiveStore.WORKBOOK), drive.written)
+        assertEquals(changed.transactions, manager.download(path).transactions)
+        assertFalse(manager.health().needsAttention)
+    }
+
+    @Test fun interruptionAfterArchiveCommitIsRecoverableWithoutUploadingTheSameZipAgain() = runBlocking {
+        drive.interruptExcel = true
+        assertTrue(runCatching { manager.backupNow() }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertNull(BackupDiagnostics.progress.value)
+        assertNull(manager.health().excelError)
+        assertTrue(manager.health().excelBehind)
+        assertTrue(manager.health().retryBackup)
+        drive.interruptExcel = false
+        val path = manager.backupNow()
+        assertEquals(listOf(path, CloudArchiveStore.WORKBOOK), drive.written)
+        assertFalse(manager.health().excelBehind)
+        assertFalse(manager.health().retryBackup)
     }
 
     @Test fun localDisconnectionDoesNotDeleteFilesOrAcceptStaleCallback() = runBlocking {

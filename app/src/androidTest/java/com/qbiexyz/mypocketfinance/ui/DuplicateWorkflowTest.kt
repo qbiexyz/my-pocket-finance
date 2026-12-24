@@ -58,13 +58,7 @@ class DuplicateWorkflowTest {
         open("舊餐飲")
         compose.onNodeWithTag("entry-title").performTextReplacement("複製餐飲")
         compose.onNodeWithTag("entry-title").performImeAction()
-        if (android.os.Build.VERSION.SDK_INT >= 30) compose.waitUntil(10_000) {
-            var shown = false
-            InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                shown = android.view.inspector.WindowInspector.getGlobalWindowViews().any { it.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true }
-            }
-            !shown
-        }
+        waitForKeyboardToClose()
         copy()
         screenshot("duplicate-draft")
         compose.onNodeWithTag("entry-title").assertTextContains("複製餐飲")
@@ -109,8 +103,18 @@ class DuplicateWorkflowTest {
             assertEquals(today().toString(), draft.date)
             // The short-lived Edit action can cover the next row at the bottom of the list.
             if (index < 2) compose.waitUntil(10_000) {
-                compose.onAllNodesWithText("已記帳").fetchSemanticsNodes().isEmpty()
+                compose.onAllNodesWithText("已記帳", substring = true).fetchSemanticsNodes().isEmpty()
             }
+        }
+    }
+
+    private fun waitForKeyboardToClose() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) compose.waitUntil(10_000) {
+            var shown = false
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                shown = android.view.inspector.WindowInspector.getGlobalWindowViews().any { it.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true }
+            }
+            !shown
         }
     }
 
@@ -119,7 +123,11 @@ class DuplicateWorkflowTest {
         fun fill(title: String, amount: String) {
             compose.onNodeWithTag("entry-amount").performTextInput(amount)
             compose.onNodeWithTag("entry-title").performTextInput(title)
-            compose.onNodeWithTag("quick-category-meal").performScrollTo().performClick()
+            compose.onNodeWithTag("entry-title").performImeAction()
+            waitForKeyboardToClose()
+            compose.onNodeWithTag("quick-category-meal").performScrollTo().assertIsDisplayed().performClick()
+            compose.onNodeWithTag("quick-category-meal").assertIsSelected()
+            compose.onNodeWithTag("entry-summary-category").assertExists()
         }
         fill("早餐", "40")
         compose.onNodeWithTag("save-and-continue").performClick()
@@ -129,6 +137,7 @@ class DuplicateWorkflowTest {
                     ?.config?.get(SemanticsProperties.EditableText)?.text == ""
         }
         assertEquals("", compose.onNodeWithTag("entry-amount").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        compose.onNodeWithTag("previous-entry-saved").assertExists()
         fill("午餐", "90")
         save(7)
         compose.onNodeWithText("修改").performClick()
@@ -155,6 +164,26 @@ class DuplicateWorkflowTest {
         save(6)
         assertEquals(fixture.transactions.first(), ledger().transactions.single { it.id == "expense" })
         assertEquals(today().toString(), ledger().transactions.single { it.id !in fixture.transactions.map { tx -> tx.id } }.date)
+    }
+
+    @Test fun swipeOffersAReusableTemplateWithoutPostingOrChangingBalances() {
+        compose.onNodeWithTag("transactions-list").performScrollToNode(hasTestTag("transaction-row-expense"))
+        // Stay inside the row, away from Android's edge-back gesture and the floating button.
+        compose.onNodeWithTag("transaction-row-expense").performScrollTo().assertIsDisplayed().performTouchInput {
+            swipeLeft(startX = width * 0.72f, endX = width * 0.15f)
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("quick-template-transaction").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("quick-template-transaction").performClick()
+        compose.onNodeWithTag("entry-title").assertTextContains("舊餐飲")
+        compose.onNodeWithTag("save-transaction").performClick()
+        compose.waitUntil(10_000) { ledger().favorites.size == 1 && compose.onAllNodesWithTag("save-transaction").fetchSemanticsNodes().isEmpty() }
+        val data = ledger()
+        assertEquals(null, data.favorites.single().amountMinor)
+        assertEquals("card", data.favorites.single().fromAccountId)
+        assertEquals(fixture.transactions.toSet(), data.transactions.toSet())
+        assertEquals(Ledger.balances(fixture), Ledger.balances(data))
+        longPress("split")
+        compose.onNodeWithTag("quick-template-transaction").assertDoesNotExist()
     }
 
     @Test fun longPressRefundStartsFromOriginalPortionsWithoutWriting() {

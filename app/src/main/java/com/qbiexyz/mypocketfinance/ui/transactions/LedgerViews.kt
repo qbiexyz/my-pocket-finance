@@ -2,6 +2,9 @@
 
 package com.qbiexyz.mypocketfinance.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -29,69 +32,19 @@ import com.qbiexyz.mypocketfinance.core.*
 import java.time.YearMonth
 import com.qbiexyz.mypocketfinance.ai.AiQuery
 
-@Composable
-internal fun CurrentAssetsCard(snapshot: LedgerSnapshot, compact: Boolean = false, onNetWorth: (() -> Unit)? = null) {
-    val format = moneyFormatter()
-    val asOf = rememberLedgerToday()
-    val hidden = LocalAmountsHidden.current
-    val result = remember(snapshot, asOf) { runCatching { MonthEndNetWorth.today(snapshot, asOf) } }
-    var showInfo by rememberSaveable { mutableStateOf(false) }
-    fun display(amount: java.math.BigInteger) = if (hidden) "••••" else money(amount)
-    Card(Modifier.fillMaxWidth().testTag("current-assets"), colors = CardDefaults.cardColors(containerColor = Panel)) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("存款與現金", Modifier.weight(1f), color = Muted, style = MaterialTheme.typography.titleSmall)
-                IconButton(onClick = { showInfo = true }, modifier = Modifier.size(48.dp).testTag("assets-info")) {
-                    Icon(Icons.Default.Info, "目前資金計算說明", Modifier.size(18.dp), tint = Muted)
-                }
-            }
-            result.fold(onSuccess = { assets ->
-                val deposits = requireNotNull(assets.depositsMinor)
-                val debt = requireNotNull(assets.cardDebtMinor)
-                val net = deposits - debt
-                AmountText("NT$ ${display(deposits)}", color = if (deposits.signum() < 0) Coral else Paper,
-                    style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge)
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("today-worth")
-                    .clickable(enabled = onNetWorth != null) { onNetWorth?.invoke() }, verticalAlignment = Alignment.CenterVertically) {
-                    Text("今日淨資產", color = Accent, style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.width(10.dp))
-                    AmountText(assets.totalMinor?.let { if (hidden) "NT$ ••••" else "NT$ ${estimatedTwd(it)}" } ?: "待補資料", Modifier.weight(1f),
-                        color = if (assets.totalMinor != null) Paper else Caution, style = MaterialTheme.typography.titleMedium)
-                    if (onNetWorth != null) Icon(Icons.Default.ChevronRight, "查看淨資產變化", tint = Muted)
-                }
-                if (assets.unknownSettlement) Text("美股台幣交割金額待確認", color = Caution, style = MaterialTheme.typography.bodySmall)
-                if (assets.missingQuotes.isNotEmpty()) Text("缺估值或匯率 · ${assets.missingQuotes.joinToString("、")}", color = Caution, style = MaterialTheme.typography.bodySmall)
-                if (assets.totalMinor != null && assets.estimatedFromTrade.isNotEmpty())
-                    Text("部分持股暫用成交價估算", color = Muted, style = MaterialTheme.typography.bodySmall)
-                if (compact || hidden || debt.signum() != 0)
-                    Text("信用卡未繳 ${display(debt)}", color = if (debt.signum() > 0) Coral else Muted, style = MaterialTheme.typography.bodySmall)
-                if (compact) {
-                    ExpandableDetails("資金明細", "assets-details") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("扣除卡債後", color = Muted, style = MaterialTheme.typography.labelMedium)
-                            AmountText(display(net), style = MaterialTheme.typography.titleMedium)
-                            Text("券商現金 ${format(requireNotNull(assets.brokerCashMinor))}")
-                            Text("持股市值 " + (assets.securitiesValueMinor?.let(format) ?: "待估值"))
-                            Text("待交割淨額 " + (assets.settlementsMinor?.let(::display) ?: "待確認"))
-                            if (onNetWorth != null) TextButton(onClick = onNetWorth, modifier = Modifier.testTag("open-net-worth")) { Text("查看月底淨資產") }
-                        }
-                    }
-                } else if (hidden || debt.signum() != 0) Text("扣除卡債後 ${display(net)}", style = MaterialTheme.typography.bodySmall, color = Muted)
-                if (debt.signum() < 0) Text("信用卡未繳為負數，代表溢繳餘額。", color = Muted, style = MaterialTheme.typography.labelSmall)
-            }, onFailure = { Text("無法計算目前資金，請核對帳本", color = Coral) })
-        }
-    }
-    if (showInfo) AlertDialog(onDismissRequest = { showInfo = false }, title = { Text("目前資金") }, text = {
-        Text("存款與現金為銀行及現金帳戶的目前餘額，包含已封存帳戶，只計入截至今天的收付，不隨查看月份改變。\n\n今日淨資產以扣除卡債後的金額，加上券商現金、持股最新估值及待交割淨收付，合計後四捨五入至元。股票依成交日計入，交割前不重複計算現金。\n\n扣除卡債後為存款與現金減去信用卡未繳總額。信用卡未繳為負數時，代表溢繳餘額。")
-    }, confirmButton = { TextButton(onClick = { showInfo = false }) { Text("知道了") } })
-}
+
 
 @Composable
-internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMonth: (YearMonth) -> Unit, initialMajor: String?, initialAccount: String? = null, onBack: (() -> Unit)? = null, initialCategory: String? = null, initialPeriod: MonthRange? = null, onDuplicate: ((Transaction) -> Unit)? = null, onDelete: ((Transaction) -> Unit)? = null, actionsEnabled: Boolean = true, initialType: TransactionType? = null, backLabel: String = if (initialAccount != null) "返回帳戶" else "返回總覽", onEntryExpanded: (Boolean) -> Unit = {}, onRefunds: ((Transaction) -> Unit)? = null, initialQuery: AiQuery? = null, onInvestment: ((String) -> Unit)? = null, onNewRefund: ((Transaction) -> Unit)? = null, onTransaction: (Transaction) -> Unit) {
+internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMonth: (YearMonth) -> Unit, initialMajor: String?, initialAccount: String? = null, onBack: (() -> Unit)? = null, initialCategory: String? = null, initialPeriod: MonthRange? = null, onDuplicate: ((Transaction) -> Unit)? = null, onDelete: ((Transaction) -> Unit)? = null, actionsEnabled: Boolean = true, initialType: TransactionType? = null, backLabel: String = if (initialAccount != null) "返回帳戶" else "返回總覽", onEntryExpanded: (Boolean) -> Unit = {}, onRefunds: ((Transaction) -> Unit)? = null, initialQuery: AiQuery? = null, onInvestment: ((String) -> Unit)? = null, onNewRefund: ((Transaction) -> Unit)? = null,
+    onTemplate: ((Transaction) -> Unit)? = null,
+    highlightId: String? = null, recordedOnly: Boolean = false,
+    onTransaction: (Transaction) -> Unit) {
     val format = moneyFormatter()
     val currentDate = rememberLedgerToday()
     var amountFilter by rememberSaveable { mutableStateOf(initialQuery?.amountFilter()) }
     var exactDates by rememberSaveable { mutableStateOf(initialQuery != null) }
+    var onlyPosted by rememberSaveable { mutableStateOf(recordedOnly) }
+    var searching by remember { mutableStateOf(false) }
     val aiCategories = snapshot.categories.filter { it.id in initialQuery?.categoryIds.orEmpty() }
     var showBalances by rememberSaveable(initialAccount) { mutableStateOf(false) }
     var query by rememberSaveable(initialMajor, initialAccount, initialCategory, initialPeriod?.start?.toString(), initialPeriod?.end?.toString()) { mutableStateOf("") }
@@ -111,14 +64,27 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
     val filter = TransactionFilter(if (allMonths || selectedPeriod != null) null else month.toString(), selectedType, majors.toSet(), categories.toSet(), accounts.toSet(), query, if (allMonths) null else selectedPeriod, amountFilter)
     var calendarOpen by rememberSaveable { mutableStateOf(false) }
     var calendarDay by rememberSaveable(month.toString(), allMonths, rangeStart, rangeEnd, exactDates) { mutableStateOf<String?>(null) }
-    val periodRows = remember(snapshot, filter, initialQuery, exactDates) {
+    val periodRows = remember(snapshot, filter, initialQuery, exactDates, onlyPosted, currentDate) {
         val rows = LedgerInsights.filter(snapshot, filter)
-        if (exactDates && initialQuery != null) rows.filter { it.date in initialQuery.startDate..initialQuery.endDate } else rows
+        when {
+            exactDates && initialQuery != null -> rows.filter { it.date in initialQuery.startDate..initialQuery.endDate }
+            onlyPosted -> rows.filter { it.date <= currentDate.toString() }
+            else -> rows
+        }
     }
     val filtered = remember(periodRows, calendarDay) { calendarDay?.let { day -> periodRows.filter { it.date == day } } ?: periodRows }
     val totals = remember(snapshot, filtered, filter) { runCatching { LedgerInsights.totals(snapshot, filtered, filter) } }
     val categoryFiltered = filter.majorCategories.isNotEmpty() || filter.categoryIds.isNotEmpty()
     val clearFilters = { amountFilter = null; majors = emptyList(); excludedCategories = emptyList(); accounts = emptyList(); typeName = null }
+    fun applyShortcut(shortcut: TransactionFilter) {
+        typeName = shortcut.type?.name
+        query = shortcut.query
+        accounts = shortcut.accountIds.toList()
+        majors = shortcut.majorCategories.toList()
+        excludedCategories = if (shortcut.categoryIds.isEmpty()) emptyList() else snapshot.categories
+            .filter { it.major in shortcut.majorCategories && it.id !in shortcut.categoryIds }.map { it.id }
+        amountFilter = shortcut.amount
+    }
     val listState = rememberLazyListState()
     // Removing/changing the account filter must never show another account's balances.
     val balanceAccount = snapshot.accounts.find { it.id == initialAccount && accounts == listOf(it.id) }
@@ -161,7 +127,7 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
         }
         item(key = "search") {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(query, { query = it }, Modifier.weight(1f).testTag("transaction-search"), singleLine = true, placeholder = { Text("搜尋交易") }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "清除搜尋") } }, shape = RoundedCornerShape(18.dp))
+                OutlinedTextField(query, { query = it }, Modifier.weight(1f).onFocusChanged { searching = it.isFocused }.testTag("transaction-search"), singleLine = true, placeholder = { Text("搜尋交易") }, leadingIcon = { Icon(Icons.Default.Search, null) }, trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "清除搜尋") } }, shape = RoundedCornerShape(18.dp))
                 TransactionFilterMenu(snapshot, selectedType, majors, excludedCategories, accounts,
                     onType = { option ->
                         typeName = option?.name
@@ -183,18 +149,11 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
                     },
                     onAccount = { accounts = accounts.toggle(it) },
                     amount = amountFilter, onAmount = { amountFilter = it }, onClear = clearFilters, query = query,
-                    onShortcut = { shortcut ->
-                        typeName = shortcut.type?.name
-                        query = shortcut.query
-                        accounts = shortcut.accountIds.toList()
-                        majors = shortcut.majorCategories.toList()
-                        excludedCategories = if (shortcut.categoryIds.isEmpty()) emptyList() else snapshot.categories
-                            .filter { it.major in shortcut.majorCategories && it.id !in shortcut.categoryIds }.map { it.id }
-                        amountFilter = shortcut.amount
-                    }
+                    onShortcut = ::applyShortcut
                 )
             }
         }
+        if (searching) item(key = "recent") { RecentShortcuts(snapshot, ::applyShortcut) }
         if (selectedType != null || majors.isNotEmpty() || accounts.isNotEmpty() || amountFilter != null) item(key = "filter-summary") {
             Row(Modifier.fillMaxWidth().testTag("active-filter-summary"), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f).testTag("active-filter-chips"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -228,12 +187,15 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
             }
         }
         item(key = "month") {
+            if (onlyPosted && snapshot.transactions.any { it.date > currentDate.toString() && (selectedPeriod?.contains(it.date) ?: it.date.startsWith(month.toString())) }) {
+                RemovableFilterChip("截至今日", "remove-cutoff") { onlyPosted = false }
+            }
             if (exactDates && initialQuery != null) Text("${initialQuery.startDate}～${initialQuery.endDate}", color = Muted)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { TransactionPeriodSelector(month, allMonths, selectedPeriod,
-                onMonth = { exactDates = false; allMonths = false; rangeStart = null; rangeEnd = null; onMonth(it) },
-                onAll = { exactDates = false; allMonths = true },
-                onRange = { exactDates = false; rangeStart = it.start.toString(); rangeEnd = it.end.toString(); allMonths = false }) }
+                onMonth = { exactDates = false; onlyPosted = false; allMonths = false; rangeStart = null; rangeEnd = null; onMonth(it) },
+                onAll = { exactDates = false; onlyPosted = false; allMonths = true },
+                onRange = { exactDates = false; onlyPosted = false; rangeStart = it.start.toString(); rangeEnd = it.end.toString(); allMonths = false }) }
                 IconButton(onClick = { calendarOpen = true }, modifier = Modifier.testTag("transaction-calendar")) {
                     Icon(Icons.Default.CalendarMonth, "交易日曆")
                 }
@@ -282,7 +244,7 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
             if (query.isNotBlank() || selectedType != null || majors.isNotEmpty() || accounts.isNotEmpty() || amountFilter != null)
                 OutlinedButton(onClick = { query = ""; clearFilters() }, modifier = Modifier.fillMaxWidth().testTag("empty-clear-filters")) { Text("清除搜尋與篩選") }
             if (allMonths || selectedPeriod != null || month != YearMonth.from(today()))
-                TextButton(onClick = { exactDates = false; allMonths = false; rangeStart = null; rangeEnd = null; onMonth(YearMonth.from(today())) }, modifier = Modifier.fillMaxWidth().testTag("empty-current-month")) { Text("回到本月") }
+                TextButton(onClick = { exactDates = false; onlyPosted = false; allMonths = false; rangeStart = null; rangeEnd = null; onMonth(YearMonth.from(today())) }, modifier = Modifier.fillMaxWidth().testTag("empty-current-month")) { Text("回到本月") }
         }
         shownDays.forEach { date ->
             val transactions = transactionDays[date].orEmpty()
@@ -305,12 +267,24 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
             items(transactions, key = { it.id }) { tx ->
                 val amount = if (categoryFiltered && tx.type in listOf(TransactionType.EXPENSE, TransactionType.REFUND)) SplitTransactions.categoryAmount(tx, snapshot.categories, filter.majorCategories, filter.categoryIds) else null
                 var actionsOpen by rememberSaveable(tx.id) { mutableStateOf(false) }
-                Box {
+                val flash by animateColorAsState(if (highlightId == tx.id) Accent.copy(alpha = .17f) else Color.Transparent,
+                    tween(MOTION_MS), label = "saved row")
+                Box(Modifier.animateItem(fadeInSpec = tween(MOTION_MS), placementSpec = tween(MOTION_MS),
+                    fadeOutSpec = null).background(flash, RoundedCornerShape(14.dp))
+                    .horizontalAction(actionsEnabled && (onDuplicate != null || onDelete != null || onTemplate != null)) {
+                        actionsOpen = true
+                    }) {
                     TransactionRow(tx, snapshot, onTransaction, amount, showDate = false,
-                        onLongClick = if (onDuplicate != null || onDelete != null || (tx.type == TransactionType.EXPENSE && onNewRefund != null)) ({ actionsOpen = true }) else null,
+                        onLongClick = if (onDuplicate != null || onDelete != null || onTemplate != null || (tx.type == TransactionType.EXPENSE && onNewRefund != null)) ({ actionsOpen = true }) else null,
                         query = query, onRefunds = onRefunds,
                         balanceAfter = balancesAfter?.getOrNull()?.transactions?.get(tx.id), creditBalance = balanceAccount?.kind == AccountKind.CREDIT, future = future)
                     DropdownMenu(actionsOpen, { actionsOpen = false }) {
+                        DropdownMenuItem(text = { Text("編輯交易") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                            enabled = actionsEnabled, onClick = { actionsOpen = false; onTransaction(tx) })
+                        if (onTemplate != null && canSaveTemplate(tx)) DropdownMenuItem(
+                            text = { Text("存為常用項目") }, leadingIcon = { Icon(Icons.Default.BookmarkAdd, null) },
+                            modifier = Modifier.testTag("quick-template-transaction"), enabled = actionsEnabled,
+                            onClick = { actionsOpen = false; onTemplate(tx) })
                         if (onDuplicate != null && tx.type != TransactionType.REFUND) DropdownMenuItem(text = { Text("複製一筆") },
                             leadingIcon = { Icon(Icons.Default.ContentCopy, null) }, enabled = actionsEnabled,
                             modifier = Modifier.testTag("quick-copy-transaction"),
@@ -399,7 +373,7 @@ internal fun QuickNamesManager(saved: List<String>, busy: Boolean, feedback: Str
     var pending by remember { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(saved) { if (pending == saved) onClose() }
     EditorSheet("常用名稱", onClose) {
-        Text("點選時只填入項目名稱，不改變金額、日期、帳戶或分類。", color = Muted)
+        Text("新增一般支出時，常用名稱也會帶入你記住的分類與付款帳戶。已手選的欄位、金額和日期會保留。", color = Muted)
         OutlinedTextField(newName, { newName = it }, Modifier.fillMaxWidth(), label = { Text("新增常用名稱") }, singleLine = true, enabled = !busy)
         OutlinedButton(onClick = {
             val name = newName.trim()

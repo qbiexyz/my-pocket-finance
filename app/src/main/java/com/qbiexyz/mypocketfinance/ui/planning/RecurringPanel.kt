@@ -48,7 +48,15 @@ internal fun RecurringPanel(
         val projection = PlanningProjection(snapshot)
         projection.fixedExpenses(currentMonth, currentDate) to projection.fixedExpenses(currentMonth.plusMonths(1), currentDate)
     }
-    val due = remember(snapshot, currentDate) { runCatching { Planning.pending(snapshot, currentDate) } }
+    // Include next week's occurrences even if an earlier installment of the same rule is overdue.
+    // Only the first partition exposes post/skip controls.
+    val schedule = remember(snapshot, currentDate) {
+        runCatching {
+            Planning.pending(snapshot, currentDate.plusDays(7)).partition { it.dueDate <= currentDate.toString() }
+        }
+    }
+    val due = schedule.map { it.first }
+    val upcoming = schedule.getOrNull()?.second.orEmpty()
     val nextDates = remember(snapshot) { runCatching { Planning.nextOccurrences(snapshot) } }
     LaunchedEffect(snapshot.planning.occurrences, skipping, skipSubmitted) {
         skipping?.let { item ->
@@ -65,6 +73,35 @@ internal fun RecurringPanel(
         }
     }
     LazyColumn(Modifier.testTag("recurring-list"), contentPadding = PaddingValues(20.dp, 20.dp, 20.dp, 100.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("待確認${due.getOrNull()?.size?.let { "（${if (it == 200) "200+" else it}）" }.orEmpty()}", Modifier.testTag("recurring-pending-heading"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
+        due.fold(onSuccess = { pending ->
+            if (pending.isEmpty()) item { Text("目前沒有到期項目。", color = Muted) }
+            items(pending, key = { "due-${it.rule.id}-${it.dueDate}" }) { item ->
+                PlanningCard("due-${item.rule.id}-${item.dueDate}") {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(item.rule.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        val late = item.dueDate < currentDate.toString()
+                        Text(if (late) "逾期" else "今天到期", color = if (late) Caution else Accent, style = MaterialTheme.typography.labelLarge)
+                    }
+                    Text("${item.dueDate} · ${typeLabel(item.rule.type)} NT$ ${format(item.rule.amountMinor)}", color = if (item.rule.type == TransactionType.EXPENSE) Coral else Mint)
+                    Text(snapshot.accounts.find { it.id == item.rule.accountId }?.name.orEmpty(), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { confirming = item }, enabled = !busy, modifier = Modifier.testTag("confirm-${item.rule.id}-${item.dueDate}")) { Text("確認入帳") }
+                        TextButton(onClick = { skipping = item; skipSubmitted = false }, enabled = !busy, modifier = Modifier.testTag("skip-${item.rule.id}-${item.dueDate}")) { Text("略過這次") }
+                    }
+                }
+            }
+            if (pending.size == 200) item { Text("先顯示最早的 200 筆；處理後會繼續顯示後續待確認項目。", color = Muted, style = MaterialTheme.typography.bodySmall) }
+        }, onFailure = { item { Text(it.message ?: "無法讀取待確認項目", color = Coral) } })
+        if (upcoming.isNotEmpty()) item {
+            PlanningCard("recurring-upcoming", compact = true) {
+                Text("未來 7 天到期", fontWeight = FontWeight.SemiBold)
+                UpcomingRows(upcoming.take(3), currentDate)
+                if (upcoming.size > 3) ExpandableDetails("另有 ${upcoming.size - 3} 筆", "more-upcoming") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { UpcomingRows(upcoming.drop(3), currentDate) }
+                }
+            }
+        }
         if (snapshot.planning.rules.any { it.type == TransactionType.EXPENSE }) item {
             val (current, next) = fixed
             val hidden = LocalAmountsHidden.current
@@ -77,22 +114,6 @@ internal fun RecurringPanel(
                 Text("下月預計固定支出 ${show(next.totalMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
-        item { Text("待確認${due.getOrNull()?.size?.let { "（${if (it == 200) "200+" else it}）" }.orEmpty()}", Modifier.testTag("recurring-pending-heading"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
-        due.fold(onSuccess = { pending ->
-            if (pending.isEmpty()) item { Text("目前沒有到期項目。", color = Muted) }
-            items(pending, key = { "due-${it.rule.id}-${it.dueDate}" }) { item ->
-                PlanningCard("due-${item.rule.id}-${item.dueDate}") {
-                    Text(item.rule.title, fontWeight = FontWeight.SemiBold)
-                    Text("${item.dueDate} · ${typeLabel(item.rule.type)} NT$ ${format(item.rule.amountMinor)}", color = if (item.rule.type == TransactionType.EXPENSE) Coral else Mint)
-                    Text(snapshot.accounts.find { it.id == item.rule.accountId }?.name.orEmpty(), color = Muted, style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { confirming = item }, enabled = !busy, modifier = Modifier.testTag("confirm-${item.rule.id}-${item.dueDate}")) { Text("確認入帳") }
-                        TextButton(onClick = { skipping = item; skipSubmitted = false }, enabled = !busy, modifier = Modifier.testTag("skip-${item.rule.id}-${item.dueDate}")) { Text("略過這次") }
-                    }
-                }
-            }
-            if (pending.size == 200) item { Text("先顯示最早的 200 筆；處理後會繼續顯示後續待確認項目。", color = Muted, style = MaterialTheme.typography.bodySmall) }
-        }, onFailure = { item { Text(it.message ?: "無法讀取待確認項目", color = Coral) } })
         item {
             PlanningCard {
                 Text(if (notificationsEnabled) "提醒通知已開啟" else "提醒通知未開啟", fontWeight = FontWeight.SemiBold)
@@ -166,6 +187,19 @@ internal fun RecurringPanel(
         PlanningConfirmation("撤回這次略過？", "${rule?.title ?: "固定收支"} · ${occurrence.dueDate}\n撤回後不會新增交易，也不會變動帳戶餘額。${if (rule?.active == false) "\n此規則仍保持暫停；恢復規則後，才會列入待確認。" else "\n這一期將回到待確認，由你確認後才入帳。"}", busy, feedback, "確認撤回", "submit-undo-skip", { undoing = null; undoSubmitted = false }) {
             undoSubmitted = true; onUndoSkip(occurrence.ruleId, occurrence.dueDate)
         }
+    }
+}
+
+@Composable
+private fun UpcomingRows(items: List<DueOccurrence>, currentDate: java.time.LocalDate) {
+    val format = moneyFormatter()
+    for ((rule, date) in items) {
+        AdaptivePair(equal = true, first = { slot ->
+            Text("${LedgerDates.transactionLabel(date, currentDate)} · ${rule.title}", slot, style = MaterialTheme.typography.bodyMedium)
+        }, second = { slot ->
+            AmountText("${typeLabel(rule.type)} NT$ ${format(rule.amountMinor)}", slot,
+                color = if (rule.type == TransactionType.INCOME) Mint else Coral, style = MaterialTheme.typography.bodyMedium)
+        })
     }
 }
 

@@ -122,6 +122,36 @@ class DailyEntryReviewTest {
         assertEquals("test-other", defaults.expense(base))
     }
 
+    @Test fun allNamesAndPinnedPickersEditOneDraftAndNeverAutoSave() {
+        val saved = mutableListOf<Transaction>()
+        compose.setContent {
+            PocketFinanceTheme {
+                TransactionEditor(base, null, null, false, false, false, null, {},
+                    { tx, _ -> saved += tx }, {}, {})
+            }
+        }
+        compose.onNodeWithTag("entry-amount").performTextInput("85")
+        compose.onNodeWithTag("entry-all-names").performScrollTo().performClick()
+        compose.onNodeWithTag("entry-name-options").performScrollToNode(hasTestTag("entry-name-測試品項20"))
+        compose.onNodeWithTag("entry-name-測試品項20").performClick()
+        compose.onNodeWithTag("entry-summary-account").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("account-option-test-bank").performClick()
+        compose.onNodeWithTag("entry-summary-category").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("picker-minor-test-food").performClick()
+        compose.onNodeWithTag("entry-summary-account").assertTextContains("測試銀行")
+        compose.onNodeWithTag("entry-summary-category").assertTextContains("測試餐點")
+        compose.captureValidation("entry-amount-first")
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        compose.onNodeWithTag("save-transaction").performClick()
+        compose.runOnIdle {
+            val transaction = saved.single()
+            assertEquals("測試品項20", transaction.title)
+            assertEquals(8_500L, transaction.amountMinor)
+            assertEquals("test-bank", transaction.fromAccountId)
+            assertEquals("test-food", transaction.categoryId)
+        }
+    }
+
     @Test fun horizontalShortcutsAndDuplicateWarningKeepContinueIntent() {
         val cash = base.copy(transactions = listOf(manual, manual.copy(id = "old", fromAccountId = "test-archived")))
         val again = mutableListOf<Transaction>()

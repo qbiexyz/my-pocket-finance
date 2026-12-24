@@ -317,12 +317,12 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
         backup.enqueueCatchUp()
     }
     fun moveFavorite(id: String, direction: Int) = action {
-        require(direction == -1 || direction == 1)
+        require(direction != 0)
         repository.mutate { old ->
             val items = old.favorites.toMutableList()
             val index = items.indexOfFirst { it.id == id }
             require(index >= 0 && index + direction in items.indices) { "常用項目已變更，請重新排序。" }
-            java.util.Collections.swap(items, index, index + direction)
+            items.add(index + direction, items.removeAt(index))
             old.copy(favorites = items)
         }
         backup.enqueueCatchUp()
@@ -448,7 +448,7 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
         val files = if (backup.connected()) backup.listBackupDetails() else emptyList()
         _backupDetails.value = files.associateBy { it.name }
         _backupFiles.value = local + files.map { it.name }
-        null
+        if (files.isEmpty() && backup.connected()) "這個資料夾尚無可還原的 ZIP" else null
     }
     fun refreshLocalSafetyCopy() = action {
         val local = if (safety.exists()) listOf(LOCAL_SAFETY) else emptyList()

@@ -59,7 +59,7 @@ class QuickAccessWorkflowTest {
         }
     }
 
-    @Test fun scrollingCollapsesEntryWithoutLosingActionAndOverviewStaysExpanded() {
+    @Test fun scrollingCollapsesEntryOnBothPagesWithoutLosingItsAction() {
         nav("交易")
         fab("展開")
         compose.onNodeWithTag("transactions-list").performTouchInput { swipeUp() }
@@ -74,6 +74,10 @@ class QuickAccessWorkflowTest {
         compose.onNodeWithTag("transactions-list").performScrollToIndex(0)
         fab("展開")
         nav("總覽"); fab("展開")
+        compose.onNodeWithTag("overview-list").performTouchInput { swipeUp() }
+        fab("收合")
+        compose.onNodeWithTag("overview-list").performScrollToIndex(0)
+        fab("展開")
         assertEquals(emptyList<String>(), SnapshotChecks.compare(fixture, read()))
     }
 

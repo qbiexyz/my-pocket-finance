@@ -118,39 +118,45 @@ internal fun InvestmentSheet(
                 InvestmentHistory(snapshot, null) { editingId = it }
             }
         }
-        else -> EditorSheet("投資", onClose, actions = { MoneyVisibilityButton("investment-privacy") }) {
-            PlanningCard("investment-summary") {
-                PortfolioSummary(portfolio)
-                HoldingsMix(portfolio)
-                YearDividends(snapshot.investments, portfolio, today)
-            }
-            Button(onClick = { newEvent(InvestmentKind.BUY) }, enabled = !busy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("investment-add")) {
-                Icon(Icons.Default.Add, null)
-                Text("新增投資紀錄", Modifier.padding(start = 8.dp))
-            }
-            val positions = portfolio.positions
-            val held = positions.filter { it.shares > 0 }
-            val closed = positions.filter { it.shares == 0L }
-            SectionTitle("持股 · ${held.size} 檔") {
-                if (held.size > 1 && !hide) HoldingOrderPicker(order) { order = it }
-                TextButton(onClick = { history = true }, modifier = Modifier.testTag("investment-history")) { Text("全部紀錄") }
-            }
-            if (onRefresh != null) MarketStatus(snapshot, held, onRefresh)
-            if (positions.isEmpty()) {
-                EmptyState("尚無持股", "新增第一筆買進，開始追蹤每檔損益。", Icons.AutoMirrored.Filled.ShowChart)
-            }
-            val displayOrder = if (hide) HoldingOrder.SYMBOL else order
-            for (position in displayOrder.arrange(held)) {
-                HoldingCard(position, today) { symbol = position.symbol }
-            }
-            if (closed.isNotEmpty()) {
-                val pending = closed.sumOf { it.us?.pendingCount ?: 0 }
-                val suffix = if (pending > 0) " · $pending 筆台幣待確認" else ""
-                ExpandableDetails("已清倉與無持股 · ${closed.size} 檔$suffix", "investment-sold") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        for (position in displayOrder.arrange(closed)) {
-                            HoldingCard(position, today) { symbol = position.symbol }
+        else -> historyState.SaveableStateProvider("portfolio") {
+            EditorSheet("投資", onClose, actions = { MoneyVisibilityButton("investment-privacy") }) {
+                val positions = portfolio.positions
+                val (held, closed) = remember(positions) { positions.partition { it.shares > 0 } }
+                PlanningCard("investment-summary", compact = true) {
+                    PortfolioSummary(portfolio) { history = true }
+                    if (onRefresh != null) MarketStatus(snapshot, held, onRefresh)
+                }
+                SectionTitle("持股 · ${held.size} 檔") {
+                    if (held.size > 1 && !hide) HoldingOrderPicker(order) { order = it }
+                    Button(onClick = { newEvent(InvestmentKind.BUY) }, enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("investment-add")) {
+                        Icon(Icons.Default.Add, null)
+                        Text("新增紀錄", Modifier.padding(start = 4.dp))
+                    }
+                }
+                if (positions.isEmpty()) {
+                    EmptyState("尚無持股", "新增第一筆買進，開始追蹤每檔損益。", Icons.AutoMirrored.Filled.ShowChart)
+                }
+                val displayOrder = if (hide) HoldingOrder.SYMBOL else order
+                for (position in remember(held, displayOrder) { displayOrder.arrange(held) }) {
+                    key(position.symbol) {
+                        HoldingCard(position, today, showCumulative = displayOrder == HoldingOrder.GAIN) { symbol = position.symbol }
+                    }
+                }
+                if (positions.isNotEmpty()) {
+                    PlanningCard("portfolio-analysis", compact = true) {
+                        HoldingsMix(portfolio)
+                        YearDividends(snapshot.investments, portfolio, today)
+                    }
+                }
+                if (closed.isNotEmpty()) {
+                    val pending = closed.sumOf { it.us?.pendingCount ?: 0 }
+                    val suffix = if (pending > 0) " · $pending 筆台幣待確認" else ""
+                    ExpandableDetails("已清倉與無持股 · ${closed.size} 檔$suffix", "investment-sold") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (position in displayOrder.arrange(closed)) {
+                                HoldingCard(position, today) { symbol = position.symbol }
+                            }
                         }
                     }
                 }

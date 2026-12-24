@@ -26,8 +26,13 @@ internal enum class CloudTask(val label: String) {
     PROBE("測試備份"), LIST("讀取版本"), RESTORE("下載備份")
 }
 
+// A file can require many requests, e.g. list, upload, verify, move and verify again.
+// Never infer the user's progress from the latest HTTP operation.
+internal enum class BackupStep { CHECK, ZIP, ZIP_VERIFIED, WORKBOOK, BOTH_VERIFIED }
+
 internal data class CloudProgress(
-    val task: CloudTask, val stage: CloudStage, val attempt: Int, val started: Long
+    val task: CloudTask, val stage: CloudStage?, val attempt: Int, val started: Long,
+    val step: BackupStep? = null
 )
 
 /**
@@ -38,12 +43,18 @@ internal class BackupDiagnostics(private val task: CloudTask) {
     private val started = SystemClock.elapsedRealtime()
     private val stages = ArrayDeque<String>()
     private var latest: CloudEvent? = null
+    private var step: BackupStep? = null
     var cleanupFailed = false
+
+    fun begin(next: BackupStep) {
+        step = next
+        active.value = CloudProgress(task, null, 1, started, step)
+    }
 
     fun event(event: CloudEvent) {
         latest = event
         if (event.running) {
-            active.value = CloudProgress(task, event.stage, event.attempt, started)
+            active.value = CloudProgress(task, event.stage, event.attempt, started, step)
         } else {
             if (stages.size == 10) stages.removeFirst()
             val code = event.httpCode?.let { " · HTTP $it" } ?: ""

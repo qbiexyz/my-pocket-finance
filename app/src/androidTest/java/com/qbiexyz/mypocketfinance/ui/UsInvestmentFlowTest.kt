@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.espresso.Espresso
 import com.qbiexyz.mypocketfinance.core.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -45,7 +46,11 @@ class UsInvestmentFlowTest {
         compose.waitUntil(7_000) { compose.onAllNodesWithTag("investment-save").fetchSemanticsNodes().isEmpty() }
     }
     private fun confirmCashDate() {
+        // Wait for the amount keypad to close before scrolling to the date control.
+        Espresso.closeSoftKeyboard()
+        compose.waitForIdle()
         button("investment-effective-date")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("確認").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("確認").performClick()
     }
 

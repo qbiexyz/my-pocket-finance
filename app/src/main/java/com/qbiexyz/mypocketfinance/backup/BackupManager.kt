@@ -21,25 +21,31 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+enum class BackupIssue { CONNECTION, RECONNECT, ZIP, EXCEL, OVERDUE, CLEANUP, DELAY }
+data class BackupAlert(val issue: BackupIssue, val message: String)
+
 data class BackupHealth(
     val details: String,
-    val summary: String,
-    val excelTime: String?,
-    val alerts: List<String>,
-    val needsAttention: Boolean,
+    val zipTime: String? = null,
+    val excelTime: String? = null,
+    val alerts: List<BackupAlert> = emptyList(),
+    val excelBehind: Boolean = false,
     val lastCheck: String? = null,
-    val excelError: String? = null,
     val excelSource: String? = null,
     val cloudLedger: String? = null,
     val recentTransfers: List<String> = emptyList(),
     val probe: String? = null,
     val probePassed: Boolean = false,
-    val backgroundHelp: Boolean = false,
     val directory: String? = null,
     val account: String? = null,
-    val reconnect: Boolean = false,
     val clientId: String? = null
-)
+) {
+    val needsAttention get() = alerts.any { it.issue != BackupIssue.DELAY }
+    val reconnect get() = alerts.any { it.issue == BackupIssue.RECONNECT }
+    val backgroundHelp get() = alerts.any { it.issue == BackupIssue.OVERDUE }
+    val excelError get() = alerts.firstOrNull { it.issue == BackupIssue.EXCEL }?.message
+    val retryBackup get() = excelBehind || alerts.any { it.issue == BackupIssue.ZIP || it.issue == BackupIssue.EXCEL }
+}
 
 class BackupManager(
     context: Context,
@@ -237,55 +243,57 @@ class BackupManager(
 
     /** Derive presentation and severity from the same fields. A delayed job is not a failure. */
     fun health(): BackupHealth {
-        val connectionError = status.getString("connection_error", null)?.let { "連線未完成：$it" }
+        val connectionError = status.getString("connection_error", null)?.let {
+            BackupAlert(BackupIssue.CONNECTION, "連線未完成：$it")
+        }
         val transfers = status.getString(BackupDiagnostics.LOG, null).orEmpty().lines().filter { it.isNotBlank() }
-        if (!connected()) return BackupHealth(listOfNotNull("尚未連線 pCloud", connectionError).joinToString("\n"),
-            "尚未連線 pCloud", null, listOfNotNull(connectionError), connectionError != null, recentTransfers = transfers)
+        if (!connected()) return BackupHealth(listOfNotNull("尚未連線 pCloud", connectionError?.message).joinToString("\n"),
+            alerts = listOfNotNull(connectionError), recentTransfers = transfers)
         fun time(value: Long) = if (value > 0) DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(zone()).format(Instant.ofEpochMilli(value)) else "尚無"
         val automatic = status.getLong("last_auto_success", 0)
         val manual = status.getLong("last_manual_success", 0)
         val recent = maxOf(automatic, manual)
         val enabled = dailyEnabled()
-        val excel = time(status.getLong("excel_success", 0))
+        val excel = status.getLong("excel_success", 0)
+        val cloudLedger = status.getString("cloud_ledger", null)
         val checked = status.getLong("last_check", 0)
         val overdue = enabled && !clock.instant().isBefore(staleAt())
         val checkLabel = if (checked > 0) "最近檢查：${time(checked)}" + status.getString("check_result", "").orEmpty() else null
         val failures = buildList {
-            if (status.getBoolean("reconnect", false)) add("請重新連線 pCloud")
-            status.getString("excel_error", null)?.let { add("Excel 更新未完成：$it") }
-            if (overdue)
-                add("已超過 48 小時未完成雲端檢查，請確認排程與背景執行")
-            status.getString("last_error", null)?.let { add("備份未完成：$it") }
+            if (status.getBoolean("reconnect", false)) add(BackupAlert(BackupIssue.RECONNECT, "請重新連線 pCloud"))
+            status.getString("excel_error", null)?.let { add(BackupAlert(BackupIssue.EXCEL, "Excel 更新未完成：$it")) }
+            if (overdue) add(BackupAlert(BackupIssue.OVERDUE, "已超過 48 小時未完成雲端檢查，請確認排程與背景執行"))
+            status.getString("last_error", null)?.let { add(BackupAlert(BackupIssue.ZIP, "備份未完成：$it")) }
             connectionError?.let { add(it) }
-            status.getString("cleanup_warning", null)?.let { add(it) }
+            status.getString("cleanup_warning", null)?.let { add(BackupAlert(BackupIssue.CLEANUP, it)) }
         }
-        val delayed = if (enabled) dueSlot()?.let { "待補傳：原預定 ${time(it.toEpochMilli())}，等待網路／系統允許" } else null
+        val delayed = if (enabled) dueSlot()?.let {
+            BackupAlert(BackupIssue.DELAY, "待補傳：原預定 ${time(it.toEpochMilli())}，等待網路／系統允許")
+        } else null
         val details = buildList {
             if (enabled) {
                 add("每日 %02d:%02d（手機當地時間）".format(timeMinutes() / 60, timeMinutes() % 60))
                 add("下次預定：" + time(DailyBackupSchedule.nextSlot(clock.instant(), zone(), timeMinutes()).toEpochMilli()))
-                delayed?.let { add(it) }
+                delayed?.let { add(it.message) }
             } else add("已連線 pCloud · 每日備份未啟用")
             checkLabel?.let { add(it) }
             status.getString("metrics", null)?.let { add(it) }
             add("最近自動備份：" + time(automatic))
             add("最近手動備份：" + time(manual))
             add("保留最新備份日與前一個備份日的 ZIP，Excel 只保留最新一份")
-            add("最近 Excel 更新：$excel")
-            addAll(failures)
+            add("最近 Excel 更新：" + time(excel))
+            failures.forEach { add(it.message) }
         }
-        val summary = when {
-            recent > 0 -> "最近成功備份：" + time(recent)
-            enabled -> "尚未完成首次備份"
-            else -> "每日備份尚未啟用"
-        }
-        val disabled = "每日備份尚未啟用".takeIf { !enabled && recent > 0 }
-        return BackupHealth(details.joinToString("\n"), summary, excel, failures + listOfNotNull(delayed, disabled), failures.isNotEmpty(),
-            checkLabel, status.getString("excel_error", null), status.getString("excel_content", null),
-            status.getString("cloud_ledger", null), transfers, status.getString(BackupDiagnostics.PROBE, null),
-            status.getBoolean(BackupDiagnostics.PROBE_OK, false), overdue,
-            status.getString("directory", null), status.getString("account", null),
-            status.getBoolean("reconnect", false), status.getString("client_id", null))
+        return BackupHealth(
+            details = details.joinToString("\n"), zipTime = recent.takeIf { it > 0 }?.let(::time),
+            excelTime = excel.takeIf { it > 0 }?.let(::time), alerts = failures + listOfNotNull(delayed),
+            lastCheck = checkLabel, excelSource = status.getString("excel_content", null),
+            cloudLedger = cloudLedger, recentTransfers = transfers,
+            excelBehind = cloudLedger != null && cloudLedger != status.getString("excel_ledger", null),
+            probe = status.getString(BackupDiagnostics.PROBE, null), probePassed = status.getBoolean(BackupDiagnostics.PROBE_OK, false),
+            directory = status.getString("directory", null), account = status.getString("account", null),
+            clientId = status.getString("client_id", null)
+        )
     }
 
     suspend fun backupNow(): String = checkNotNull(backup(manual = true))
@@ -299,6 +307,7 @@ class BackupManager(
             val slot = if (manual) null else (dueSlot() ?: return@withCloud null)
             var excelStep = false
             try {
+                trace.begin(BackupStep.CHECK)
                 val snapshot = checkedSnapshot()
                 val content = BackupContent.of(snapshot)
                 val store = archive(trace)
@@ -309,17 +318,22 @@ class BackupManager(
                 val priorDay = previous?.let(CloudArchiveStore::date)
                 val changed = content.ledger != status.getString("cloud_ledger", null)
                 val quotes = content.quotes != status.getString("cloud_quotes", null)
-                val retryExcel = status.contains("excel_error")
+                // Process death between the two commits leaves no error text. Treat a lagging
+                // workbook exactly like a failed one; still check day, content and remote ownership.
+                val retryExcel = status.contains("excel_error") ||
+                    (!changed && content.ledger != status.getString("excel_ledger", null))
                 val reuse = !changed && previous != null && priorDay != null && priorDay <= today &&
                     (!manual || (retryExcel && previous == name && !quotes)) &&
                     !(quotes && priorDay.plusDays(7) <= today) && store.intact(previous)
                 val path = if (reuse) checkNotNull(previous) else name
                 if (!reuse) {
+                    trace.begin(BackupStep.ZIP)
                     store.publish(path, content.ledger + content.quotes) { LedgerZip.encode(snapshot) }
                     check(status.edit().putString("last_path", path).putString("cloud_ledger", content.ledger)
                         .putString("cloud_quotes", content.quotes).remove("last_error")
                         .putLong(if (manual) "last_manual_success" else "last_auto_success", clock.millis()).commit())
                 }
+                trace.begin(BackupStep.ZIP_VERIFIED)
                 if (!reuse || status.contains("cleanup_warning")) {
                     try {
                         store.prune(path)
@@ -332,6 +346,7 @@ class BackupManager(
                 }
                 if (manual || retryExcel || content.ledger != status.getString("excel_ledger", null)) {
                     excelStep = true
+                    trace.begin(BackupStep.WORKBOOK)
                     val preferences = FinancePreferences(context)
                     val threshold = preferences.threshold
                     val bank = preferences.settlement(snapshot)
@@ -341,6 +356,7 @@ class BackupManager(
                     }
                     check(status.edit().putString("excel_content", key).putString("excel_ledger", content.ledger)
                         .putLong("excel_success", clock.millis()).remove("excel_error").commit())
+                    trace.begin(BackupStep.BOTH_VERIFIED)
                     excelStep = false
                 }
                 val edit = status.edit().remove("last_error")

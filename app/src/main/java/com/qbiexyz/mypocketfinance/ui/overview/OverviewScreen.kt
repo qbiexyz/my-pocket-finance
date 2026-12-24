@@ -2,7 +2,13 @@
 
 package com.qbiexyz.mypocketfinance.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.edit
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -46,13 +52,15 @@ internal fun periodLabel(period: MonthRange): String = if (period.start == perio
 @Composable
 internal fun OverviewScreen(
     snapshot: LedgerSnapshot, month: YearMonth, onMonth: (YearMonth) -> Unit,
-    onFavorite: (Favorite?) -> Unit, onSetup: () -> Unit,
+    onCreateAccount: () -> Unit, onSetup: () -> Unit,
     onCategory: (String, String?, MonthRange) -> Unit,
     onAi: (MonthRange) -> Unit = {},
     onWeekly: (() -> Unit)? = null,
     thresholdMinor: Long = CashForecast.DEFAULT_THRESHOLD_MINOR,
     onReview: ((ReviewItem) -> Unit)? = null,
-    onForecast: (() -> Unit)? = null
+    onForecast: (() -> Unit)? = null,
+    onEntryExpanded: (Boolean) -> Unit = {},
+    onTotals: ((TransactionType, MonthRange) -> Unit)? = null
 ) {
     val hidden = LocalAmountsHidden.current
     var custom by rememberSaveable { mutableStateOf(false) }
@@ -75,15 +83,19 @@ internal fun OverviewScreen(
     // The funding card already opens all warnings. Other checks still link to their own editors.
     val reviewDays = if (onForecast == null) forecast?.getOrNull().orEmpty() else emptyList()
     val showFunding = forecast?.isFailure == true || CashForecast.warning(forecast?.getOrNull().orEmpty()) != null
-    val reviews by produceState<List<ReviewItem>>(emptyList(), snapshot, currentDate, reviewDays, onReview != null) {
+    val pendingReviews by produceState<List<ReviewItem>?>(null, snapshot, currentDate, reviewDays, onReview != null) {
         value = if (onReview == null) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             reviewItems(snapshot, currentDate, reviewDays)
         }
     }
     var showReviews by rememberSaveable { mutableStateOf(false) }
-    if (showReviews && onReview != null) ReviewSheet(reviews, { showReviews = false }) {
-        showReviews = false
-        onReview(it)
+    val reviews = pendingReviews.orEmpty()
+    LaunchedEffect(pendingReviews) {
+        if (pendingReviews?.isEmpty() == true) showReviews = false
+    }
+    if (showReviews && onReview != null && reviews.isNotEmpty()) {
+        // Keep the review sheet under its editor. On return the snapshot supplies the remaining items.
+        ReviewSheet(reviews, { showReviews = false }, onReview)
     }
     var showWorth by rememberSaveable { mutableStateOf(false) }
     if (showWorth) NetWorthTrendSheet(snapshot, currentDate) { showWorth = false }
@@ -92,7 +104,8 @@ internal fun OverviewScreen(
     }
     Box {
         val format = moneyFormatter()
-        LazyColumn(Modifier.testTag("overview-list"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 100.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val listState = rememberLazyListState()
+        LazyColumn(Modifier.testTag("overview-list").transactionScroll(listState, onEntryExpanded), state = listState, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 100.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("總覽", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -101,41 +114,61 @@ internal fun OverviewScreen(
                     MoneyVisibilityButton("overview-privacy")
                 }
             }
-            item { CurrentAssetsCard(snapshot, onNetWorth = { showWorth = true }) }
-            if (onForecast != null && showFunding) item {
-                ForecastButton(snapshot, forecast, true, onForecast)
-            }
-            if (reviews.isNotEmpty()) item {
-                OutlinedButton(onClick = { showReviews = true }, modifier = Modifier.fillMaxWidth().testTag("review-list")) {
-                    Icon(Icons.AutoMirrored.Filled.FactCheck, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("待核對 ${reviews.size} 項", Modifier.weight(1f))
-                    Icon(Icons.Default.ChevronRight, null)
+            if (snapshot.accounts.isEmpty()) item(key = "welcome") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = onCreateAccount, modifier = Modifier.fillMaxWidth().testTag("first-account")) {
+                        Icon(Icons.Default.Add, null)
+                        Text("建立第一個帳戶")
+                    }
+                    TextButton(onClick = onSetup, modifier = Modifier.fillMaxWidth().testTag("first-restore")) {
+                        Text("從備份還原")
+                    }
+                }
+            } else item(key = "assets") { CurrentAssetsCard(snapshot, onNetWorth = { showWorth = true }) }
+            if (reviews.isNotEmpty() || showFunding) item(key = "attention") {
+                Column(Modifier.fillMaxWidth().animateContentSize(tween(MOTION_MS))) {
+                    if (onForecast != null && showFunding) ForecastButton(snapshot, forecast, true, onForecast)
+                    if (reviews.isNotEmpty()) {
+                        TextButton(onClick = { showReviews = true }, modifier = Modifier.fillMaxWidth().testTag("review-list")) {
+                            Icon(Icons.AutoMirrored.Filled.FactCheck, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("待核對 ${reviews.size} 項", Modifier.weight(1f))
+                            Icon(Icons.Default.ChevronRight, null)
+                        }
+                    }
                 }
             }
-            if (snapshot.favorites.isNotEmpty()) item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(snapshot.favorites.take(8), key = { it.id }) { favorite ->
-                        AssistChip(onClick = { onFavorite(favorite) }, label = { Text(favorite.title) }, leadingIcon = { Icon(Icons.Default.BookmarkBorder, null, Modifier.size(17.dp)) })
+            item(key = "period") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    if (custom) {
+                        Box(Modifier.weight(1f)) { MonthRangeButton(period, { rangeDialog = true }, "overview-period") }
+                        TextButton(onClick = { custom = false }, modifier = Modifier.testTag("overview-single")) { Text("回單月") }
+                    } else {
+                        Box(Modifier.weight(1f).testTag("overview-single").semantics { selected = true }) { MonthSelector(month, onMonth) }
+                        IconButton(onClick = { rangeDialog = true }, modifier = Modifier.testTag("overview-custom")) {
+                            Icon(Icons.Default.DateRange, "自訂月份區間", tint = Accent)
+                        }
                     }
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!custom, { custom = false }, label = { Text("單月") }, modifier = Modifier.testTag("overview-single"))
-                    FilterChip(custom, { rangeDialog = true }, label = { Text("自訂區間") }, modifier = Modifier.testTag("overview-custom"))
-                }
-                if (custom) MonthRangeButton(period, { rangeDialog = true }, "overview-period") else MonthSelector(month, onMonth)
-            }
-            item {
-                Card(Modifier.fillMaxWidth().testTag("overview-summary"), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = RoundedCornerShape(20.dp)) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(if (custom) "所選期間結餘" else "所選月份結餘", color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Card(Modifier.fillMaxWidth().testTag("overview-summary").horizontalAction(!custom) { moveMonth(month, it, onMonth) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = RoundedCornerShape(20.dp)) {
+                    Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (custom) "所選期間結餘" else if (month == YearMonth.from(currentDate)) "本月結餘" else "所選月份結餘", style = MaterialTheme.typography.labelLarge, color = Muted)
                         result.fold(onSuccess = { summary ->
-                            val net = Math.subtractExact(summary.incomeMinor, summary.expenseMinor)
-                            AmountText("NT$ ${format(net)}", color = balanceColor(net), style = MaterialTheme.typography.headlineLarge)
-                            AdaptivePair(equal = true, first = { MoneyStat("收入", summary.incomeMinor, it, Mint) },
-                                second = { MoneyStat(if (summary.refundMinor > 0) "淨支出" else "支出", summary.expenseMinor, it, Coral) })
+                            val net = summary.incomeMinor.toBigInteger() - summary.expenseMinor.toBigInteger()
+                            AmountText(if (hidden) "NT$ ••••" else "NT$ ${money(net)}",
+                                color = balanceColor(net.signum().toLong()), style = MaterialTheme.typography.headlineLarge)
+                            AdaptivePair(equal = true, first = { slot ->
+                                MoneyStat("收入", summary.incomeMinor, slot.testTag("overview-income")
+                                    .clickable(enabled = onTotals != null, onClickLabel = "查看收入明細") { onTotals?.invoke(TransactionType.INCOME, period) }
+                                    .heightIn(min = 52.dp), Mint, onTotals != null)
+                            }, second = { slot ->
+                                MoneyStat(if (summary.refundMinor > 0) "淨支出" else "支出", summary.expenseMinor,
+                                    slot.testTag("overview-expense").clickable(enabled = onTotals != null, onClickLabel = "查看支出與退款") {
+                                        onTotals?.invoke(TransactionType.EXPENSE, period)
+                                    }.heightIn(min = 52.dp), Coral, onTotals != null)
+                            })
                             withFuture?.let { planned ->
                                 val balance = planned.incomeMinor.toBigInteger() - planned.expenseMinor.toBigInteger()
                                 Text("以上截至今日 · 含預登後結餘 " + if (hidden) "••••" else "NT$ ${money(balance)}",
@@ -143,16 +176,8 @@ internal fun OverviewScreen(
                             }
                             if (!custom && month <= YearMonth.from(currentDate)) {
                                 val days = if (month == YearMonth.from(currentDate)) currentDate.dayOfMonth else month.lengthOfMonth()
-                                val netSpent = remember(snapshot, month, currentDate) {
-                                    runCatching { LedgerInsights.totals(snapshot.transactions.filter {
-                                        it.date.startsWith(month.toString()) && it.date <= currentDate.toString() &&
-                                            it.type in listOf(TransactionType.EXPENSE, TransactionType.REFUND)
-                                    }).expenseMinor }.getOrNull()
-                                }
-                                if (netSpent != null) {
-                                    val average = netSpent.toBigDecimal().divide(days.toBigDecimal(), 0, java.math.RoundingMode.HALF_UP).toLong()
-                                    Text("日均淨支出 ${format(average)} · 已過 $days 天", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                }
+                                val average = summary.expenseMinor.toBigDecimal().divide(days.toBigDecimal(), 0, java.math.RoundingMode.HALF_UP).toLong()
+                                Text("日均淨支出 ${format(average)} · 已過 $days 天", color = Muted, style = MaterialTheme.typography.bodySmall)
                             }
                             if (summary.refundMinor > 0) Text("原始支出 ${format(summary.grossExpenseMinor)} · 退款 ${format(summary.refundMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
                         }, onFailure = { Text("加總超出可顯示範圍", color = Coral) })
@@ -174,10 +199,7 @@ internal fun OverviewScreen(
                     ExpenseDonut(recorded, summary, period, onCategory)
                 }, onFailure = { Text("無法計算支出，請縮小月份區間。", color = Coral) })
             }
-            if (snapshot.accounts.isEmpty()) item {
-                TextButton(onClick = onSetup) { Text("前往設定，建立或還原帳本") }
-            }
-            item { OverviewTrend(recorded, YearMonth.from(currentDate)) }
+            item(key = "trend") { OverviewTrend(recorded, YearMonth.from(currentDate)) }
             if (onWeekly != null) item {
                 val week = remember(snapshot, currentDate) { runCatching { com.qbiexyz.mypocketfinance.ai.FinancialAdvisor.week(snapshot, currentDate) }.getOrNull() }
                 OutlinedCard(onClick = onWeekly, modifier = Modifier.fillMaxWidth().testTag("overview-weekly")) {
@@ -319,7 +341,13 @@ private fun ExpenseLegend(slice: ExpenseSlice, total: Long, color: Color, select
 @Composable
 internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth) {
     val format = moneyFormatter()
-    var expanded by rememberSaveable { mutableStateOf(true) }
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("display_preferences", android.content.Context.MODE_PRIVATE) }
+    var expanded by rememberSaveable { mutableStateOf(prefs.getBoolean("cashflow_expanded", false)) }
+    fun expand(value: Boolean) {
+        expanded = value
+        prefs.edit { putBoolean("cashflow_expanded", value) }
+    }
     var mode by rememberSaveable { mutableStateOf(TrendWindow.SIX_MONTHS.name) }
     var start by rememberSaveable { mutableStateOf(current.minusMonths(5).coerceAtLeast(YearMonth.of(1, 1)).toString()) }
     var end by rememberSaveable { mutableStateOf(current.toString()) }
@@ -327,31 +355,32 @@ internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth) {
     var menu by remember { mutableStateOf(false) }
     val window = TrendWindow.valueOf(mode)
     val period = window.period(current, MonthRange(YearMonth.parse(start), YearMonth.parse(end)))
-    val result = remember(snapshot, period) { runCatching { OverviewReports.trend(snapshot, period) } }
+    val result = if (expanded) remember(snapshot, period) { runCatching { OverviewReports.trend(snapshot, period) } } else null
     var selected by rememberSaveable(period.start.toString(), period.end.toString()) { mutableStateOf(period.end.toString()) }
     if (dialog) MonthRangeDialog(period, { dialog = false }) { start = it.start.toString(); end = it.end.toString(); mode = TrendWindow.CUSTOM.name; dialog = false }
-    Card(Modifier.fillMaxWidth().testTag("cashflow-history"), colors = CardDefaults.cardColors(containerColor = Panel)) {
+    Card(Modifier.fillMaxWidth().testTag("cashflow-history").animateContentSize(tween(MOTION_MS)), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("收支趨勢", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("trend-collapse")) {
-                    Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, if (expanded) "收合趨勢" else "展開趨勢")
+                Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("trend-collapse")
+                    .clickable { expand(!expanded) }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("收支趨勢", fontWeight = FontWeight.SemiBold)
+                    DisclosureArrow(expanded, if (expanded) "收合趨勢" else "展開趨勢")
                 }
                 Box {
                     TextButton(onClick = { menu = true }, modifier = Modifier.testTag("trend-window")) { Text(window.label); Icon(Icons.Default.ExpandMore, null, Modifier.size(18.dp)) }
                     DropdownMenu(menu, { menu = false }) {
                         TrendWindow.entries.forEach { option ->
-                            DropdownMenuItem(text = { Text(option.label) }, onClick = { menu = false; if (option == TrendWindow.CUSTOM) dialog = true else mode = option.name }, modifier = Modifier.testTag("trend-${option.name}"))
+                            DropdownMenuItem(text = { Text(option.label) }, onClick = { menu = false; expand(true); if (option == TrendWindow.CUSTOM) dialog = true else mode = option.name }, modifier = Modifier.testTag("trend-${option.name}"))
                         }
                     }
                 }
             }
-            if (window == TrendWindow.THIS_YEAR || window == TrendWindow.YEAR) {
+            if (expanded && (window == TrendWindow.THIS_YEAR || window == TrendWindow.YEAR)) {
                 val totals = remember(snapshot, period) { runCatching { OverviewReports.summary(snapshot, period) }.getOrNull() }
                 if (totals != null) Text("收入 ${format(totals.incomeMinor)} · 淨支出 ${format(totals.expenseMinor)}",
                     modifier = Modifier.testTag("annual-totals"), style = MaterialTheme.typography.bodyMedium)
             }
-            if (expanded) {
+            if (result != null) {
                 Text(periodLabel(period), color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("trend-period"))
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Text("● 收入", color = Mint, style = MaterialTheme.typography.labelMedium)

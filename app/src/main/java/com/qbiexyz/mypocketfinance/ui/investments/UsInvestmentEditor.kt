@@ -178,9 +178,13 @@ internal fun UsInvestmentEditor(
         if (!dividend) PlanningTextField(price, { price = it; error = null },
             if (quote) "每股估值（美元）" else "成交單價（美元）", "investment-price", busy, amount = true)
         if (trade) {
-            PlanningTextField(twd, { twd = it; error = null },
-                if (receive) "實收台幣（已扣費稅，可留白）" else "實扣台幣（含費稅，可留白）", "investment-us-twd", busy, amount = true)
-            UsExecutionSummary(shares, price, twd)
+            PlanningCard("investment-us-settlement", compact = true) {
+                Text("台幣交割", color = Accent, style = MaterialTheme.typography.titleSmall)
+                PlanningTextField(twd, { twd = it; error = null },
+                    if (receive) "實收台幣（已扣費稅）" else "實扣台幣（含費稅）", "investment-us-twd", busy, amount = true)
+                if (twd.isBlank()) Text("填券商實際收付額，留白則保留待核對。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                UsExecutionSummary(shares, price, twd)
+            }
         }
         if (dividend) PlanningTextField(dividendTwd, { dividendTwd = it; error = null }, "實收台幣股息（已扣費稅）",
             "investment-dividend-twd", busy, amount = true)

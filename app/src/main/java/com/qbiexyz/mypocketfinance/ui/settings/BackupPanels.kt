@@ -1,7 +1,8 @@
 package com.qbiexyz.mypocketfinance.ui
 
-import android.os.SystemClock
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -12,7 +13,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.backup.*
-import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -27,26 +27,45 @@ internal fun backupSize(bytes: Long?): String = when {
     else -> "$bytes bytes"
 }
 
+private fun BackupHealth.actionLabel(running: Boolean) = when {
+    running -> "備份中…"
+    retryBackup -> "重試備份"
+    else -> "立即備份"
+}
+
 @Composable
 internal fun BackupActions(
-    linked: Boolean, busy: Boolean, reconnect: Boolean, onBackup: () -> Unit, onConnect: () -> Unit,
-    folder: FolderStatus, zipBusy: Boolean, onPick: () -> Unit, onSaveZip: () -> Unit
+    linked: Boolean, busy: Boolean, health: BackupHealth, running: Boolean,
+    onBackup: () -> Unit, onConnect: () -> Unit, onRestore: () -> Unit,
+    folder: FolderStatus, localBusy: Boolean, savingZip: Boolean, onPick: () -> Unit, onSaveZip: () -> Unit
 ) {
     val selected = folder.folder != null
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val zipBusy = localBusy || savingZip
+    AdaptivePair(equal = true, first = { slot ->
         Button(onClick = if (linked) onBackup else onConnect, enabled = !busy,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(if (linked) "settings-backup-now" else "settings-connect")) {
-            Text(if (linked) "立即備份" else if (reconnect) "重新連線" else "連線 pCloud")
+            modifier = slot.heightIn(min = 48.dp).testTag(if (linked) "settings-backup-now" else "settings-connect")) {
+            Text(when {
+                linked -> health.actionLabel(running)
+                health.reconnect -> "重新連線"
+                else -> "連線 pCloud"
+            })
         }
-        OutlinedButton(onClick = if (selected) onSaveZip else onPick, enabled = !zipBusy,
+    }, second = { slot ->
+        OutlinedButton(onClick = onRestore, enabled = !busy && !zipBusy,
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(if (selected) "save-zip" else "pick-zip-folder")) {
-            Text(if (selected) "另存到手機" else "選擇資料夾")
+            modifier = slot.heightIn(min = 48.dp).testTag("settings-restore")) {
+            Text("還原備份")
         }
-    }
-    if (selected) SettingsHint("手機 ZIP · 未加密 · ${lastZip(folder)}")
-    else SettingsHint("手機另存為未加密 ZIP，請選擇私人資料夾。")
+    })
+    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+    SettingsRow(Icons.Default.SaveAlt, when {
+        savingZip -> "正在另存到手機…"
+        selected -> "另存到手機"
+        else -> "選擇手機備份資料夾"
+    },
+        if (selected) "手機 ZIP · 未加密 · ${lastZip(folder)}" else "手機 ZIP · 未加密，請選擇私人資料夾",
+        if (selected) onSaveZip else onPick, !zipBusy, Modifier.testTag(if (selected) "save-zip" else "pick-zip-folder"))
 }
 
 private fun lastZip(folder: FolderStatus): String = folder.savedAt?.let {
@@ -54,6 +73,30 @@ private fun lastZip(folder: FolderStatus): String = folder.savedAt?.let {
         .format(Instant.ofEpochMilli(it))
     "上次另存 $stamp"
 } ?: "尚未另存"
+
+@Composable
+internal fun RestoreSourceDialog(
+    linked: Boolean, cloudBusy: Boolean, zipBusy: Boolean, localBusy: Boolean, hasFolder: Boolean,
+    close: () -> Unit, cloud: () -> Unit, pick: () -> Unit, latest: () -> Unit, local: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("從哪裡還原？") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsHint("先驗證並預覽，確認後才會替換帳本。")
+                SettingsRow(Icons.Default.CloudQueue, "pCloud 備份", if (linked) "讀取雲端 ZIP 版本" else "連線後可讀取版本",
+                    cloud, !cloudBusy, Modifier.testTag("restore-source-cloud"))
+                if (hasFolder) SettingsRow(Icons.Default.History, "上次另存的 ZIP", null,
+                    latest, !zipBusy, Modifier.testTag("restore-source-latest"))
+                SettingsRow(Icons.Default.Unarchive, "選擇手機 ZIP", null, pick, !zipBusy, Modifier.testTag("restore-source-zip"))
+                SettingsRow(Icons.Default.Restore, "本機版本與其他檔案", "App 內自動備份、安全副本與舊版檔案",
+                    local, !localBusy, Modifier.testTag("restore-source-local"))
+            }
+        },
+        confirmButton = { TextButton(onClick = close, modifier = Modifier.testTag("restore-source-dismiss")) { Text("取消") } }
+    )
+}
 
 @Composable
 internal fun PhoneZipPanel(
@@ -82,44 +125,22 @@ internal fun PhoneZipPanel(
 }
 
 @Composable
-internal fun CloudSummary(summary: BackupStatusSummary, pending: Boolean, transfer: CloudProgress?, job: String?) {
-    Text(summary.summary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("settings-backup-summary"))
-    if (summary.alerts.isNotEmpty()) Text(summary.alerts.joinToString("\n"), color = Coral,
-        style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("settings-backup-alerts"))
-    if (pending) Text("帳本有新異動，尚未上傳", color = Caution, style = MaterialTheme.typography.bodySmall)
-    if (transfer == null && job == null) return
-    val started = transfer?.started
-    val seconds by produceState(0L, started) {
-        if (started != null) while (true) {
-            value = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0) / 1000
-            delay(1000)
-        }
-    }
-    val message = if (transfer == null) job.orEmpty() else {
-        val attempt = if (transfer.attempt > 1) "（第 ${transfer.attempt} 次）" else ""
-        "${transfer.task.label} · ${transfer.stage.label}$attempt · $seconds 秒"
-    }
-    Text(message, color = Accent, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("cloud-progress"))
-    LinearProgressIndicator(Modifier.fillMaxWidth())
-}
-
-@Composable
 internal fun CloudConnection(
-    health: BackupHealth?, linked: Boolean, busy: Boolean, onBackup: () -> Unit,
+    health: BackupHealth, linked: Boolean, busy: Boolean, running: Boolean, onBackup: () -> Unit,
     onConnect: () -> Unit, onDisconnect: () -> Unit
 ) {
-    val reconnect = health?.reconnect == true
-    if (linked || reconnect) {
-        Text(health?.account?.takeIf { it.isNotBlank() } ?: "pCloud", fontWeight = FontWeight.SemiBold)
-        SettingsHint("備份位置 · 專屬資料夾" + health?.directory?.takeIf { it.isNotBlank() }?.let { " / $it" }.orEmpty())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onConnect, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+    if (linked || health.reconnect) {
+        Text(health.account?.takeIf { it.isNotBlank() } ?: "pCloud", fontWeight = FontWeight.SemiBold)
+        SettingsHint("備份位置 · 專屬資料夾" + health.directory?.takeIf { it.isNotBlank() }?.let { " / $it" }.orEmpty())
+        AdaptivePair(equal = true, first = { slot ->
+            OutlinedButton(onClick = onConnect, enabled = !busy, modifier = slot.heightIn(min = 48.dp)
                 .testTag("settings-connect"), contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Text("重新連線")
             }
-            TextButton(onClick = onDisconnect, enabled = !busy, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+        }, second = { slot ->
+            TextButton(onClick = onDisconnect, enabled = !busy, modifier = slot.heightIn(min = 48.dp)
                 .testTag("settings-disconnect")) { Text("中斷連線", color = if (busy) Muted else Coral) }
-        }
+        })
     } else {
         Text("連線後即可從 pCloud 還原，不必先啟用每日備份。")
         Button(onClick = onConnect, enabled = !busy,
@@ -130,7 +151,7 @@ internal fun CloudConnection(
     if (linked) {
         Button(onClick = onBackup, enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings-backup-now")) {
-            Text("立即備份")
+            Text(health.actionLabel(running))
         }
         SettingsHint("一併更新帳本 ZIP 和財務分析.xlsx，兩者均未加密。")
     }
@@ -164,23 +185,23 @@ internal fun CloudVersion(path: String, info: BackupFileInfo?, enabled: Boolean,
 }
 
 @Composable
-internal fun CloudDiagnostics(health: BackupHealth?, details: String, linked: Boolean, busy: Boolean, onTest: () -> Unit) {
+internal fun CloudDiagnostics(health: BackupHealth, linked: Boolean, busy: Boolean, onTest: () -> Unit) {
     SettingsGroup("連線診斷") {
         if (linked) {
             OutlinedButton(onClick = onTest, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings-probe")) { Text("測試備份") }
             SettingsHint("只使用測試檔檢查讀寫，不上傳帳本或更動排程。")
-            health?.probe?.let { message ->
+            health.probe?.let { message ->
                 Text(message, color = if (health.probePassed) Mint else Caution, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("probe-result"))
             }
         }
-        if (health?.backgroundHelp == true) Text("若只有鎖屏後延遲，請檢查背景數據與省電限制。", color = Caution,
+        if (health.backgroundHelp) Text("若只有鎖屏後延遲，請檢查背景數據與省電限制。", color = Caution,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("backup-power-help"))
         ExpandableDetails("備份詳情", "settings-backup-expand") {
-            Text(details, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("settings-backup-status"))
+            Text(health.details, color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("settings-backup-status"))
         }
-        val entries = health?.recentTransfers.orEmpty()
+        val entries = health.recentTransfers
         if (entries.isNotEmpty()) ExpandableDetails("最近傳輸紀錄", "cloud-history") {
             entries.forEach { record ->
                 Text(record.substringBefore("｜"), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)

@@ -33,6 +33,18 @@ class PortfolioOverviewFlowTest {
 
     private fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
 
+    @Test fun portfolioReturnUsesOpenCostAndMissingCostIsNotZero() {
+        val position = Investments.portfolio(snapshot).positions.single { it.symbol == "0050" }
+        val a = position.copy(costMinor = 20_000, unrealizedMinor = 2_000)
+        val b = position.copy(symbol = "006208", costMinor = 80_000, unrealizedMinor = -1_500)
+        val sold = position.copy(symbol = "2330", shares = 0, costMinor = null, unrealizedMinor = null)
+        val result = requireNotNull(currentHoldingsReturn(listOf(a, b, sold)))
+        assertEquals(500.toBigInteger(), result.gain)
+        assertEquals("0.50", result.percent?.toPlainString())
+        assertNull(currentHoldingsReturn(listOf(a, b.copy(costMinor = null))))
+        assertNull(currentHoldingsReturn(listOf(a.copy(costMinor = 0)))?.percent)
+    }
+
     @Test fun valuationNoticeDistinguishesMissingPricesTradeFallbackAndDatedQuotes() {
         val position = Investments.portfolio(snapshot, today()).positions.single { it.symbol == "0050" }
         assertEquals("暫用成交價估算", position.valuationNotice(today()))
@@ -45,6 +57,12 @@ class PortfolioOverviewFlowTest {
 
     @Test fun soldPositionsFoldAndCurrentAndHistoricalAveragesAreMasked() {
         show()
+        val firstHolding = compose.onNodeWithTag("holding-0050").fetchSemanticsNode().positionInRoot.y
+        val mix = compose.onNodeWithTag("investment-mix").fetchSemanticsNode().positionInRoot.y
+        assertTrue(firstHolding < mix)
+        compose.runOnIdle { hidden = true }
+        compose.onNodeWithTag("portfolio-unrealized").assertTextContains("••••", substring = true)
+        compose.runOnIdle { hidden = false }
         compose.onNodeWithTag("holding-2330").assertDoesNotExist()
         tap("investment-sold")
         compose.onNodeWithTag("holding-2330").assertExists()

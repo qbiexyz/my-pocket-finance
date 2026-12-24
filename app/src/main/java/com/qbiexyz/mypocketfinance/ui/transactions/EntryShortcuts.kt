@@ -2,15 +2,18 @@ package com.qbiexyz.mypocketfinance.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.core.Account
 import com.qbiexyz.mypocketfinance.core.Category
@@ -19,12 +22,31 @@ import com.qbiexyz.mypocketfinance.core.TransactionType
 import java.time.Instant
 
 @Composable
-internal fun QuickNamesRow(names: List<String>, enabled: Boolean, onName: (String) -> Unit) {
+internal fun QuickNamesRow(names: List<String>, title: String, enabled: Boolean, onName: (String) -> Unit) {
     if (names.isEmpty()) return
-    LazyRow(Modifier.fillMaxWidth().testTag("entry-quick-names"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(names) { name ->
-            AssistChip(onClick = { onName(name) }, label = { Text(name) }, enabled = enabled,
-                modifier = Modifier.semantics { contentDescription = "填入常用名稱 $name" })
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val dismiss = inputDismissAction()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f).testTag("entry-quick-names"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(names, key = { it }) { name ->
+                FilterChip(selected = name == title, onClick = { onName(name) }, enabled = enabled,
+                    label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.widthIn(max = 150.dp).semantics { contentDescription = "填入常用名稱 $name" })
+            }
+        }
+        if (names.size > 4) TextButton(onClick = { dismiss(); showAll = true }, enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.testTag("entry-all-names")) { Text("全部") }
+    }
+    if (showAll) SelectionSheet("常用名稱", { showAll = false }) {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = pickerHeight())
+            .testTag("entry-name-options")) {
+            items(names, key = { it }) { name ->
+                TextButton(onClick = { showAll = false; onName(name) }, enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("entry-name-$name")) {
+                    Text(name, Modifier.weight(1f))
+                    if (title == name) Text("目前名稱", color = Muted, style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 }

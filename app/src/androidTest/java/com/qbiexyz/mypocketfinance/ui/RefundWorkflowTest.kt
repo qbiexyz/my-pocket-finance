@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -103,7 +104,14 @@ class RefundWorkflowTest {
         val first = read().transactions.single { it.type == TransactionType.REFUND }
         assertEquals(listOf(TransactionSplit("a", "meal", 2_500)), first.splits)
         assertEquals(27_500L, Ledger.balances(read())["card"])
-        item("transactions-list", "transaction-row-split").performClick()
+        // A saved refund adds its own tappable history badge inside the original row.
+        // Wait for the new row content and invoke the editor action, not the badge.
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithTag("save-refund").fetchSemanticsNodes().isEmpty()
+        }
+        val original = item("transactions-list", "transaction-row-split")
+        compose.onNodeWithTag("refund-status-split", useUnmergedTree = true).assertExists()
+        original.performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("add-refund").performScrollTo().performClick()
         compose.onNodeWithTag("refund-part-a").performTextReplacement("100")
         compose.onNodeWithTag("save-refund").performClick()

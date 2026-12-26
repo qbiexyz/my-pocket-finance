@@ -305,10 +305,15 @@ class PocketFinanceWorkflowTest {
     }
 
     private fun returnFromHomeWithWidget() {
+        // ActivityScenario.state throws while the activity is between STARTED and RESUMED.
+        // Watch this exact activity through both transitions so a new instance cannot pass.
+        lateinit var lifecycle: androidx.lifecycle.Lifecycle
+        scenario!!.onActivity { lifecycle = it.lifecycle }
+        val state = lifecycle.currentStateFlow
         assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
-        compose.waitUntil(10_000) { scenario!!.state == androidx.lifecycle.Lifecycle.State.CREATED }
+        compose.waitUntil(10_000) { state.value == androidx.lifecycle.Lifecycle.State.CREATED }
         InstrumentationRegistry.getInstrumentation().runOnMainSync { context.startActivity(QuickEntryWidget.entryIntent(context)) }
-        compose.waitUntil(10_000) { scenario!!.state == androidx.lifecycle.Lifecycle.State.RESUMED }
+        compose.waitUntil(10_000) { state.value == androidx.lifecycle.Lifecycle.State.RESUMED }
         compose.waitForIdle()
     }
 

@@ -34,17 +34,34 @@ import java.time.YearMonth
 internal data class TransactionRoute(
     val origin: Int, val month: String, val major: String? = null, val account: String? = null,
     val category: String? = null, val start: String? = null, val end: String? = null, val query: String? = null,
-    val totalsType: TransactionType? = null
+    val totalsType: TransactionType? = null, val resumeReconciliation: Boolean = false
 ) : java.io.Serializable {
-    // Summary drill-downs exclude pre-entered amounts. AI and account routes have their own date rules.
-    val recordedOnly: Boolean get() = origin == 0 && query == null && start != null
+    // Drilling into a posted total must reconcile with its source, including a budget.
+    val recordedOnly: Boolean get() = query == null &&
+        ((origin == 0 && start != null) || (origin == 3 && totalsType == TransactionType.EXPENSE))
     val backLabel: String get() = when {
+        resumeReconciliation -> "返回對帳"
         query != null -> "返回問帳本"
         origin == 3 -> "返回規劃"
         origin == 2 -> "返回帳戶"
         else -> "返回總覽"
     }
     val period: MonthRange? get() = start?.let { MonthRange(YearMonth.parse(it), YearMonth.parse(requireNotNull(end))) }
+}
+
+/** Only retain the write receipt across recreation, never a second copy of the financial data. */
+internal data class EntryWrite(val id: String, val updatedAt: String) : java.io.Serializable
+
+/** A weekly notification and a period selected in Overview have different date semantics. */
+internal data class ReviewDestination(
+    val monday: String? = null, val start: String? = null, val end: String? = null
+) : java.io.Serializable {
+    val period get() = start?.let { MonthRange(YearMonth.parse(it), YearMonth.parse(requireNotNull(end))) }
+    companion object {
+        fun selected(period: MonthRange?) = ReviewDestination(
+            start = period?.start?.toString(), end = period?.end?.toString()
+        )
+    }
 }
 
 /** Keep the entry action in the bar, outside every list's viewport. */

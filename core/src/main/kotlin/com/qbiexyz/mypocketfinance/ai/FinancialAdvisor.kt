@@ -32,8 +32,12 @@ data class CashProjection(
     val reserveDifference: Long?,
     val possibleCardPayments: Long = 0L,
     val overdueExpenses: Long = 0L,
-    val unknownSettlements: Int = 0
-)
+    val unknownSettlements: Int = 0,
+    val overdueIncome: List<DueOccurrence> = emptyList()
+) {
+    val overdueIncomeMinor: BigInteger get() = overdueIncome.sumOf { it.rule.amountMinor.toBigInteger() }
+    val projectedIfPaid: BigInteger get() = projected.toBigInteger() + overdueIncomeMinor
+}
 data class WeeklyComparison(val start: LocalDate, val end: LocalDate, val totals: TransactionTotals, val transactions: List<Transaction>)
 private const val BASELINE_WEEKS = 4
 data class MajorChange(val major: String, val current: Long, val previousTotal: BigInteger) {
@@ -93,7 +97,9 @@ object FinancialAdvisor {
         val additionalCard = expectedBankCardPayments?.let { difference(it, bookedCard).coerceAtLeast(0) }
             ?: sum(bills.map { it.remainingMinor })
         val unknown = snapshot.investments.count { it.awaitingTwdSettlement && it.bankAccountId in banks && it.cashDate <= monthEnd.toString() }
-        val recurring = CashForecast.recurring(snapshot, month.atDay(1), monthEnd, banks)
+        // A missed payday is not available money. Keep it out of both the baseline and the reserve comparison.
+        val (overdueIncome, recurring) = CashForecast.recurring(snapshot, month.atDay(1), monthEnd, banks)
+            .partition { it.rule.type == TransactionType.INCOME && it.dueDate < today.toString() }
         val income = sum(recurring.filter { it.rule.type == TransactionType.INCOME }.map { it.rule.amountMinor })
         val expense = sum(recurring.filter { it.rule.type == TransactionType.EXPENSE }.map { it.rule.amountMinor })
         val projected = sum(listOf(deposits, bookedChange, income, -expense, -additionalCard, -investment))
@@ -102,7 +108,7 @@ object FinancialAdvisor {
             reserve?.takeIf { unknown == 0 }?.let { difference(projected, it) },
             sum(bills.map { it.matchedMinor }),
             sum(recurring.filter { it.rule.type == TransactionType.EXPENSE && it.dueDate < today.toString() }.map { it.rule.amountMinor }),
-            unknown)
+            unknown, overdueIncome)
     }
 
     /** A notification identifies its Monday. Opening it later still includes subsequent corrections to that week. */

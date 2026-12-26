@@ -34,6 +34,10 @@ import com.qbiexyz.mypocketfinance.ai.AiQuery
 
 
 
+private data class SearchWindow(
+    val all: Boolean, val start: String?, val end: String?, val exact: Boolean, val day: String?, val posted: Boolean
+) : java.io.Serializable
+
 @Composable
 internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMonth: (YearMonth) -> Unit, initialMajor: String?, initialAccount: String? = null, onBack: (() -> Unit)? = null, initialCategory: String? = null, initialPeriod: MonthRange? = null, onDuplicate: ((Transaction) -> Unit)? = null, onDelete: ((Transaction) -> Unit)? = null, actionsEnabled: Boolean = true, initialType: TransactionType? = null, backLabel: String = if (initialAccount != null) "返回帳戶" else "返回總覽", onEntryExpanded: (Boolean) -> Unit = {}, onRefunds: ((Transaction) -> Unit)? = null, initialQuery: AiQuery? = null, onInvestment: ((String) -> Unit)? = null, onNewRefund: ((Transaction) -> Unit)? = null,
     onTemplate: ((Transaction) -> Unit)? = null,
@@ -62,7 +66,22 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
     }.map { it.id }
     val filter = TransactionFilter(if (allMonths || selectedPeriod != null) null else month.toString(), selectedType, majors.toSet(), categories.toSet(), accounts.toSet(), query, if (allMonths) null else selectedPeriod, amountFilter)
     var calendarOpen by rememberSaveable { mutableStateOf(false) }
-    var calendarDay by rememberSaveable(month.toString(), allMonths, rangeStart, rangeEnd, exactDates) { mutableStateOf<String?>(null) }
+    var calendarDay by rememberSaveable(month.toString()) { mutableStateOf<String?>(null) }
+    var previousWindow by rememberSaveable(month.toString()) { mutableStateOf<SearchWindow?>(null) }
+    fun broaden(wholeMonth: String? = null) {
+        if (previousWindow == null) previousWindow = SearchWindow(allMonths, rangeStart, rangeEnd, exactDates, calendarDay, onlyPosted)
+        calendarDay = null
+        exactDates = false
+        allMonths = wholeMonth == null
+        rangeStart = wholeMonth
+        rangeEnd = wholeMonth
+    }
+    fun changePeriod() {
+        calendarDay = null
+        previousWindow = null
+        exactDates = false
+        onlyPosted = false
+    }
     val periodRows = remember(snapshot, filter, initialQuery, exactDates, onlyPosted, currentDate) {
         val rows = LedgerInsights.filter(snapshot, filter)
         when {
@@ -96,11 +115,11 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
     }
     // Include the same dated investment cash movements as AccountLedger.movementBalances,
     // with unresolved USD settlements shown separately and excluded from balances.
-    val investmentPeriod = remember(snapshot, balanceAccount, filter, currentDate, exactDates) {
+    val investmentPeriod = remember(snapshot, balanceAccount, filter, currentDate, exactDates, onlyPosted) {
         if (balanceAccount == null || selectedType != null || categoryFiltered || amountFilter != null || exactDates) emptyMap()
         else snapshot.investments.asReversed().filter { event ->
             val day = event.cashDate
-            event.bankAccountId == balanceAccount.id &&
+            event.bankAccountId == balanceAccount.id && (!onlyPosted || day <= currentDate.toString()) &&
                 (allMonths || (selectedPeriod?.contains(day) ?: day.startsWith(month.toString()))) &&
                 (query.isBlank() || "${event.symbol} ${event.name} ${cashLabel(event)} $day".contains(query.trim(), ignoreCase = true))
         }.groupBy { it.cashDate }
@@ -187,20 +206,26 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
             }
         }
         item(key = "month") {
-            if (onlyPosted && snapshot.transactions.any { it.date > currentDate.toString() && (selectedPeriod?.contains(it.date) ?: it.date.startsWith(month.toString())) }) {
+            if (onlyPosted && snapshot.transactions.any { it.date > currentDate.toString() && (allMonths || (selectedPeriod?.contains(it.date) ?: it.date.startsWith(month.toString()))) }) {
                 RemovableFilterChip("截至今日", "remove-cutoff") { onlyPosted = false }
             }
             if (exactDates && initialQuery != null) Text("${initialQuery.startDate}～${initialQuery.endDate}", color = Muted)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { TransactionPeriodSelector(month, allMonths, selectedPeriod,
-                onMonth = { exactDates = false; onlyPosted = false; allMonths = false; rangeStart = null; rangeEnd = null; onMonth(it) },
-                onAll = { exactDates = false; onlyPosted = false; allMonths = true },
-                onRange = { exactDates = false; onlyPosted = false; rangeStart = it.start.toString(); rangeEnd = it.end.toString(); allMonths = false }) }
+                onMonth = { changePeriod(); allMonths = false; rangeStart = null; rangeEnd = null; onMonth(it) },
+                onAll = { changePeriod(); allMonths = true },
+                onRange = { changePeriod(); rangeStart = it.start.toString(); rangeEnd = it.end.toString(); allMonths = false }) }
                 IconButton(onClick = { calendarOpen = true }, modifier = Modifier.testTag("transaction-calendar")) {
                     Icon(Icons.Default.CalendarMonth, "交易日曆")
                 }
             }
             calendarDay?.let { day -> RemovableFilterChip(day, "remove-calendar-day") { calendarDay = null } }
+            previousWindow?.let { old ->
+                TextButton(onClick = {
+                    allMonths = old.all; rangeStart = old.start; rangeEnd = old.end
+                    exactDates = old.exact; calendarDay = old.day; onlyPosted = old.posted; previousWindow = null
+                }, modifier = Modifier.testTag("restore-search-window")) { Text("返回原日期範圍") }
+            }
         }
         if (balanceAccount != null) item(key = "running-balance-toggle") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -241,10 +266,19 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
         }
         if (shownDays.isEmpty()) item {
             EmptyState("找不到交易", "試試其他月份或篩選條件。", Icons.Default.SearchOff)
+            val focusMonth = calendarDay?.take(7) ?: initialQuery?.takeIf {
+                exactDates && it.startDate.take(7) == it.endDate.take(7)
+            }?.startDate?.take(7)
+            if (focusMonth != null || !allMonths) Row(Modifier.fillMaxWidth()) {
+                if (focusMonth != null) TextButton(onClick = { broaden(focusMonth) },
+                    modifier = Modifier.weight(1f).testTag("empty-whole-month")) { Text("改查整月") }
+                TextButton(onClick = { broaden() },
+                    modifier = Modifier.weight(1f).testTag("empty-all-months")) { Text("查所有月份") }
+            }
             if (query.isNotBlank() || selectedType != null || majors.isNotEmpty() || accounts.isNotEmpty() || amountFilter != null)
                 OutlinedButton(onClick = { query = ""; clearFilters() }, modifier = Modifier.fillMaxWidth().testTag("empty-clear-filters")) { Text("清除搜尋與篩選") }
             if (allMonths || selectedPeriod != null || month != YearMonth.from(today()))
-                TextButton(onClick = { exactDates = false; onlyPosted = false; allMonths = false; rangeStart = null; rangeEnd = null; onMonth(YearMonth.from(today())) }, modifier = Modifier.fillMaxWidth().testTag("empty-current-month")) { Text("回到本月") }
+                TextButton(onClick = { changePeriod(); allMonths = false; rangeStart = null; rangeEnd = null; onMonth(YearMonth.from(today())) }, modifier = Modifier.fillMaxWidth().testTag("empty-current-month")) { Text("回到本月") }
         }
         shownDays.forEach { date ->
             val transactions = transactionDays[date].orEmpty()
@@ -343,7 +377,7 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
         val last = exact?.let { java.time.LocalDate.parse(it.endDate) } ?: months.second.atEndOfMonth()
         val anchor = calendarDay?.let { YearMonth.parse(it.take(7)) } ?: current.coerceIn(YearMonth.from(first), YearMonth.from(last))
         TransactionCalendar(snapshot, periodRows, filter, first, last, anchor, calendarDay, { calendarOpen = false }, investmentPeriod.keys) {
-            calendarDay = it; calendarOpen = false
+            previousWindow = null; calendarDay = it; calendarOpen = false
         }
     }
 }

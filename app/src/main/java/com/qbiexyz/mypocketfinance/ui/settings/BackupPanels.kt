@@ -190,7 +190,7 @@ internal fun CloudDiagnostics(health: BackupHealth, linked: Boolean, busy: Boole
         if (linked) {
             OutlinedButton(onClick = onTest, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings-probe")) { Text("測試備份") }
-            SettingsHint("只使用測試檔檢查讀寫，不上傳帳本或更動排程。")
+            SettingsHint("只用暫存檔測試讀寫，不上傳帳本或更動排程。測試成功仍會保護原有的同名檔案。")
             health.probe?.let { message ->
                 Text(message, color = if (health.probePassed) Mint else Caution, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.testTag("probe-result"))

@@ -57,12 +57,13 @@ internal fun OverviewScreen(
     onCreateAccount: () -> Unit, onSetup: () -> Unit,
     onCategory: (String, String?, MonthRange) -> Unit,
     onAi: (MonthRange) -> Unit = {},
-    onWeekly: (() -> Unit)? = null,
+    onWeekly: ((MonthRange?) -> Unit)? = null,
     thresholdMinor: Long = CashForecast.DEFAULT_THRESHOLD_MINOR,
     onReview: ((ReviewItem) -> Unit)? = null,
     onForecast: (() -> Unit)? = null,
     onEntryExpanded: (Boolean) -> Unit = {},
-    onTotals: ((TransactionType, MonthRange) -> Unit)? = null
+    onTotals: ((TransactionType, MonthRange) -> Unit)? = null,
+    onTrendMonth: ((YearMonth) -> Unit)? = null
 ) {
     val hidden = LocalAmountsHidden.current
     var custom by rememberSaveable { mutableStateOf(false) }
@@ -71,6 +72,7 @@ internal fun OverviewScreen(
     var rangeDialog by rememberSaveable { mutableStateOf(false) }
     val period = if (custom) MonthRange(YearMonth.parse(start), YearMonth.parse(end)) else MonthRange(month)
     val currentDate = rememberLedgerToday()
+    val reviewPeriod = period.takeIf { custom || month != YearMonth.from(currentDate) }
     val recorded = remember(snapshot, currentDate) {
         val cutoff = currentDate.toString()
         if (snapshot.transactions.none { it.date > cutoff }) snapshot
@@ -111,7 +113,7 @@ internal fun OverviewScreen(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("總覽", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    if (onWeekly != null && snapshot.accounts.isEmpty()) TextButton(onClick = onWeekly, modifier = Modifier.testTag("local-tools")) { Text("財務回顧") }
+                    if (onWeekly != null && snapshot.accounts.isEmpty()) TextButton(onClick = { onWeekly(reviewPeriod) }, modifier = Modifier.testTag("local-tools")) { Text("財務回顧") }
                     TextButton(onClick = { onAi(period) }, modifier = Modifier.testTag("overview-ai")) { Text("AI 助手") }
                     MoneyVisibilityButton("overview-privacy")
                 }
@@ -128,7 +130,7 @@ internal fun OverviewScreen(
                 }
             } else item(key = "assets") { CurrentAssetsCard(snapshot, onNetWorth = { showWorth = true }) }
             if (onWeekly != null && snapshot.accounts.isNotEmpty()) item(key = "today") {
-                DailyReviewLink(snapshot, currentDate, onWeekly)
+                DailyReviewLink(snapshot, currentDate, reviewPeriod) { onWeekly(reviewPeriod) }
             }
             if (reviews.isNotEmpty() || showFunding) item(key = "attention") {
                 Column(Modifier.fillMaxWidth().animateContentSize(tween(MOTION_MS))) {
@@ -187,13 +189,19 @@ internal fun OverviewScreen(
                             if (summary.refundMinor > 0) Text("原始支出 ${format(summary.grossExpenseMinor)} · 退款 ${format(summary.refundMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
                         }, onFailure = { Text("加總超出可顯示範圍", color = Coral) })
                         if (!custom) {
-                            val comparison = remember(snapshot, month, currentDate) { runCatching { LedgerInsights.comparison(snapshot, month.toString(), currentDate) } }.getOrNull()
+                            val comparison = remember(recorded, month, currentDate) {
+                                if (month > YearMonth.from(currentDate)) null
+                                else runCatching { LedgerInsights.comparison(recorded, month.toString(), currentDate) }.getOrNull()
+                            }
                             if (comparison?.previousAvailable == true) {
                                 HorizontalDivider(color = Muted.copy(alpha = .3f))
                                 Column(Modifier.testTag("overview-comparison"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     val days = minOf(comparison.elapsedDays, month.minusMonths(1).lengthOfMonth())
-                                    Text(if (comparison.partialMonth) "較上月同期（上月 1–$days 日）" else "較上月", style = MaterialTheme.typography.labelMedium, color = Muted)
-                                    Text("收入 ${if (hidden) "••••" else signedMoney(comparison.incomeChangeMinor)} · 支出 ${if (hidden) "••••" else signedMoney(comparison.expenseChangeMinor)}", style = MaterialTheme.typography.bodySmall)
+                                    Text(if (comparison.partialMonth) "與上月 1–$days 日相比" else "與上月相比", style = MaterialTheme.typography.labelMedium, color = Muted)
+                                    Text(if (hidden) "收入 •••• · 支出 ••••"
+                                        else comparisonText(comparison.incomeChangeMinor, true) + " · " +
+                                            comparisonText(comparison.expenseChangeMinor, false),
+                                        style = MaterialTheme.typography.bodySmall)
                                 }
                             } else if (month <= YearMonth.from(currentDate) && comparison != null) {
                                 Text("前期紀錄不足，暫不比較", color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -207,18 +215,25 @@ internal fun OverviewScreen(
                     ExpenseDonut(recorded, summary, period, onCategory)
                 }, onFailure = { Text("無法計算支出，請縮小月份區間。", color = Coral) })
             }
-            item(key = "trend") { OverviewTrend(recorded, YearMonth.from(currentDate)) }
+            item(key = "trend") { OverviewTrend(recorded, YearMonth.from(currentDate), onTrendMonth) }
 
         }
     }
 }
 
-private fun signedMoney(value: Long) = (if (value >= 50) "+" else "") + money(value)
+internal fun comparisonText(value: Long, income: Boolean): String {
+    if (value == 0L) return if (income) "收入持平" else "支出持平"
+    val delta = value.toBigInteger().abs()
+    val direction = if (value > 0) "增加" else "減少"
+    val amount = if (delta < 100.toBigInteger()) "不到 1 元" else "${money(delta)} 元"
+    return (if (income) "收入" else "支出") + direction + " " + amount
+}
 
 @Composable
-private fun DailyReviewLink(snapshot: LedgerSnapshot, today: java.time.LocalDate, open: () -> Unit) {
-    val digest by produceState<com.qbiexyz.mypocketfinance.ai.DailyDigest?>(null, snapshot, today) {
+private fun DailyReviewLink(snapshot: LedgerSnapshot, today: java.time.LocalDate, period: MonthRange?, open: () -> Unit) {
+    val digest by produceState<com.qbiexyz.mypocketfinance.ai.DailyDigest?>(null, snapshot, today, period) {
         value = null
+        if (period != null) return@produceState
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             runCatching { com.qbiexyz.mypocketfinance.ai.FinancialAdvisor.day(snapshot, today) }.getOrNull()
         }
@@ -231,7 +246,7 @@ private fun DailyReviewLink(snapshot: LedgerSnapshot, today: java.time.LocalDate
             Icon(Icons.Default.Insights, null, tint = Accent)
             Column(Modifier.weight(1f)) {
                 Text("財務回顧", fontWeight = FontWeight.SemiBold)
-                val caption = digest?.let { day ->
+                val caption = if (period != null) "${periodLabel(period)} · 查看期間收支" else digest?.let { day ->
                     if (day.recordCount == 0) "今日尚無紀錄 · 查看週報"
                     else "今日 ${day.recordCount} 筆 · 淨支出 ${format(day.totals.expenseMinor)}"
                 } ?: "查看今日摘要與週報"
@@ -389,7 +404,7 @@ private fun ExpenseLegend(slice: ExpenseSlice, total: Long, color: Color, select
 }
 
 @Composable
-internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth) {
+internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth, onMonth: ((YearMonth) -> Unit)? = null) {
     val format = moneyFormatter()
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("display_preferences", android.content.Context.MODE_PRIVATE) }
@@ -442,7 +457,15 @@ internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth) {
                     val halfHeight = if (negative) 60f else 120f
                     if (negative) Text("零線以下代表退款多於支出。", color = Muted, style = MaterialTheme.typography.labelSmall)
                     @Composable fun Bar(flow: MonthlyCashFlow, modifier: Modifier) {
-                        Column(modifier.height(158.dp).clickable { selected = flow.month }.semantics(mergeDescendants = true) {
+                        val active = selected == flow.month
+                        val highlight by animateColorAsState(if (active) Accent.copy(alpha = .13f) else Color.Transparent,
+                            tween(MOTION_MS), label = "trend month")
+                        Column(modifier.height(158.dp).background(highlight, RoundedCornerShape(8.dp))
+                            .clickable(onClickLabel = if (onMonth != null) "查看當月交易" else "選取月份") {
+                                selected = flow.month
+                                onMonth?.invoke(YearMonth.parse(flow.month))
+                            }.semantics(mergeDescendants = true) {
+                            this.selected = active
                             contentDescription = "${flow.month}，收入 ${format(flow.incomeMinor)}，支出 ${format(flow.expenseMinor)}"
                         }.testTag("trend-bar-${flow.month}"), horizontalAlignment = Alignment.CenterHorizontally) {
                             Column(Modifier.weight(1f).fillMaxWidth()) {
@@ -458,16 +481,20 @@ internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth) {
                                     }
                                 }
                             }
-                            Text(if (months.size <= 12) flow.month.takeLast(2) else "${flow.month.take(4).takeLast(2)}/${flow.month.takeLast(2)}", Modifier.padding(top = 8.dp), color = Muted, style = MaterialTheme.typography.labelSmall)
+                            Text(if (months.size <= 12) flow.month.takeLast(2) else "${flow.month.take(4).takeLast(2)}/${flow.month.takeLast(2)}", Modifier.padding(top = 8.dp), color = if (active) Accent else Muted, style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    if (months.size <= 12) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (months.size <= 6 && LocalDensity.current.fontScale < 1.3f) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         months.forEach { Bar(it, Modifier.weight(1f)) }
-                    } else LazyRow(Modifier.fillMaxWidth().testTag("trend-chart"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(months, key = { it.month }) { Bar(it, Modifier.width(38.dp)) }
+                    } else key(period) {
+                        val timeline = rememberLazyListState(initialFirstVisibleItemIndex = months.lastIndex.coerceAtLeast(0))
+                        LazyRow(Modifier.fillMaxWidth().testTag("trend-chart"), state = timeline, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(months, key = { it.month }) { Bar(it, Modifier.width(52.dp)) }
+                        }
                     }
                     months.find { it.month == selected }?.let {
                         Text("${it.month} · 收入 ${format(it.incomeMinor)} · 支出 ${format(it.expenseMinor)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("trend-selected"))
+                        if (onMonth != null) Text("點月份查看當月交易", color = Muted, style = MaterialTheme.typography.labelSmall)
                     }
                 }, onFailure = { Text("無法計算收支趨勢，請縮小月份區間。", color = Coral) })
             }

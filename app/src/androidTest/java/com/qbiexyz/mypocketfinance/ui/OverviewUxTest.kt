@@ -141,8 +141,10 @@ class OverviewUxTest {
         item("trend-window").performClick()
         compose.onNodeWithTag("trend-YEAR").performClick()
         compose.onNodeWithTag("trend-period").assertTextEquals(periodLabel(MonthRange(current.minusMonths(11), current)))
-        item("trend-bar-${current.minusMonths(11)}").assertExists()
-        item("trend-bar-$current").assertExists()
+        item("trend-chart").performScrollToNode(hasTestTag("trend-bar-${current.minusMonths(11)}"))
+        compose.onNodeWithTag("trend-bar-${current.minusMonths(11)}").assertIsDisplayed()
+        item("trend-chart").performScrollToNode(hasTestTag("trend-bar-$current"))
+        compose.onNodeWithTag("trend-bar-$current").assertIsDisplayed()
         item("cashflow-history"); screenshot("overview-trend-year")
         item("trend-window").performClick(); compose.onNodeWithTag("trend-THIS_YEAR").performClick()
         compose.onNodeWithTag("trend-period").assertTextEquals(periodLabel(MonthRange(YearMonth.of(current.year, 1), current)))
@@ -178,6 +180,25 @@ class OverviewUxTest {
         item("expense-slice-分類1").performClick()
         item("expense-transactions").performClick()
         compose.runOnIdle { assertEquals("分類1", selection?.first) }
+    }
+
+    @Test fun reviewTracksSelectedMonthAndTrendOpensItsOwnMonth() {
+        val reviews = mutableListOf<MonthRange?>()
+        var trend: YearMonth? = null
+        restoration.setContent {
+            var month by remember { mutableStateOf(current) }
+            PocketFinanceTheme {
+                OverviewScreen(fixture, month, { month = it }, {}, {}, { _, _, _ -> },
+                    onWeekly = { reviews.add(it) }, onTrendMonth = { trend = it })
+            }
+        }
+        item("local-tools").performClick()
+        item("overview-summary").performTouchInput { swipeRight() }
+        item("local-tools").performClick()
+        compose.runOnIdle { assertEquals(listOf(null, MonthRange(previous)), reviews) }
+        item("trend-collapse").performClick()
+        item("trend-bar-$current").performClick()
+        compose.runOnIdle { assertEquals(current, trend) }
     }
 
     @Test fun swipeRetainsCurrentAssetsAndDrillsIntoTheSelectedMonth() {

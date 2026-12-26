@@ -83,14 +83,21 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val snapshot by vm.snapshot.collectAsStateWithLifecycle()
+    val snapshot = vm.loadedSnapshot.collectAsStateWithLifecycle().value
+    if (snapshot == null) {
+        PocketFinanceTheme {
+            Surface(Modifier.fillMaxSize(), color = Ink) {
+                Box(contentAlignment = androidx.compose.ui.Alignment.Center) { CircularProgressIndicator() }
+            }
+        }
+        return
+    }
     val prefs = rememberFinancePreferences()
     var threshold by remember { mutableLongStateOf(prefs.threshold) }
     val undoInvestment by vm.undoInvestment.collectAsStateWithLifecycle()
     val ai: AiViewModel = viewModel()
     val aiState by ai.state.collectAsStateWithLifecycle()
-    var offlineTools by rememberSaveable { mutableStateOf(false) }
-    var reportMonday by rememberSaveable { mutableStateOf<String?>(null) }
+    var review by rememberSaveable { mutableStateOf<ReviewDestination?>(null) }
     var reviewOverlay by rememberSaveable { mutableStateOf(false) }
     var weeklySettings by rememberSaveable { mutableStateOf(false) }
     var weeklyEnabled by remember { mutableStateOf(weekly.requested) }
@@ -167,11 +174,12 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
     var deleteTransaction by remember { mutableStateOf<Transaction?>(null) }
     var pendingTransactionDelete by remember { mutableStateOf<String?>(null) }
     var deleteFavorite by remember { mutableStateOf<Favorite?>(null) }
-    var pendingTransactionSave by remember { mutableStateOf<Transaction?>(null) }
+    var pendingTransactionSave by rememberSaveable { mutableStateOf<EntryWrite?>(null) }
     var continueEntry by rememberSaveable { mutableStateOf(false) }
     var entrySequence by rememberSaveable { mutableIntStateOf(0) }
     var savedEntry by remember { mutableStateOf<Transaction?>(null) }
     var previousEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingPrevious by rememberSaveable { mutableStateOf<String?>(null) }
     val confirm = rememberConfirmationFeedback()
     LaunchedEffect(savedEntry) {
         if (savedEntry != null) {
@@ -181,10 +189,10 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
     }
     fun submit(tx: Transaction, addFavorite: Boolean, next: Boolean, afterSave: (() -> Unit)? = null) {
         continueEntry = next
-        pendingTransactionSave = tx
+        pendingTransactionSave = EntryWrite(tx.id, tx.updatedAt)
         val favorite = if (addFavorite) Favorite(UUID.randomUUID().toString(), tx.title, tx.type, tx.amountMinor,
             tx.fromAccountId, tx.toAccountId, tx.categoryId, tx.note) else null
-        vm.saveTransaction(tx, favorite, afterSave)
+        vm.saveTransaction(tx, favorite, afterSave, insertOnly = transactionId == null)
     }
     var pendingFavoriteSave by remember { mutableStateOf<Favorite?>(null) }
     var pendingAccountSave by remember { mutableStateOf<Account?>(null) }
@@ -237,7 +245,10 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
         transactionId = null; favoriteId = null; widgetEditor = false; editor = "refund"
         vm.dismissMessage()
     }
-    fun leaveTransactions(destination: Int) {
+    fun leaveTransactions(destination: Int, resumeReconciliation: Boolean = false) {
+        if (!resumeReconciliation && route?.resumeReconciliation == true) {
+            pageStates.removeState("reconcile-${route?.account}")
+        }
         route = null
         pageStates.removeState("transactions-drill")
         page = destination
@@ -251,6 +262,25 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
         planningEntryKey++
         leaveTransactions(3)
     }
+    fun editTransaction(tx: Transaction, bill: CardBill? = null) {
+        vm.dismissMessage()
+        transactionId = tx.id
+        favoriteId = null
+        duplicateDraft = null
+        editingBillMonth = bill?.month
+        accountShortcutId = null
+        widgetEditor = false
+        editor = "transaction"
+    }
+    fun inspect(target: ReviewItem) {
+        when (target.kind) {
+            ReviewKind.FUNDING -> forecastOpen = true
+            ReviewKind.USD -> settlementAccountId = target.id
+            ReviewKind.BILL -> billingCard = target.id
+            ReviewKind.RECURRING -> reviewRecurring()
+            ReviewKind.FOREIGN -> snapshot.transactions.find { it.id == target.id }?.let { editTransaction(it) }
+        }
+    }
     fun finishReview() {
         reviewingPlanning = false
         selectedRule = null
@@ -260,17 +290,20 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
     BackHandler(reviewingPlanning && page == 3 && editor == null) { finishReview() }
     fun openTransactions(
         origin: Int, major: String? = null, account: String? = null, category: String? = null,
-        period: MonthRange? = null, type: TransactionType? = null, query: AiQuery? = null, monthKey: String = monthText
+        period: MonthRange? = null, type: TransactionType? = null, query: AiQuery? = null, monthKey: String = monthText,
+        resumeReconciliation: Boolean = false
     ) {
         pageStates.removeState("transactions-drill")
         route = TransactionRoute(origin, monthKey, major, account, category, period?.start?.toString(), period?.end?.toString(),
-            query = query?.let { LedgerJson.format.encodeToString(it) }, totalsType = type)
+            query = query?.let { LedgerJson.format.encodeToString(it) }, totalsType = type,
+            resumeReconciliation = resumeReconciliation)
         page = 1
     }
     fun returnFromTransactions() {
-        val fromAi = route?.query != null
-        leaveTransactions(transactionReturnPage ?: 2)
-        if (fromAi) aiOpen = true
+        val previous = route
+        leaveTransactions(transactionReturnPage ?: 2, resumeReconciliation = previous?.resumeReconciliation == true)
+        if (previous?.query != null) aiOpen = true
+        if (previous?.resumeReconciliation == true) reconciliationAccount = previous.account
     }
     BackHandler(enabled = page == 1 && transactionReturnPage != null && editor == null && refundHistoryId == null) {
         returnFromTransactions()
@@ -289,9 +322,8 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
             forecastOpen = false
             reviewOverlay = false
             weeklySettings = false
-            pageStates.removeState("review-$reviewWeek")
-            reportMonday = reviewWeek
-            offlineTools = true
+            pageStates.removeState("review")
+            review = ReviewDestination(monday = reviewWeek)
         }
     }
     LaunchedEffect(planningRequest) {
@@ -309,7 +341,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
         // A contextual undo prompt must not cover actions on the next page.
         snackbar.currentSnackbarData?.takeIf { it.visuals.actionLabel in listOf("撤回", "修改") }?.dismiss()
     }
-    LaunchedEffect(snapshot) {
+    LaunchedEffect(snapshot, pendingTransactionSave) {
         pendingTransactionDelete?.let { id ->
             if (snapshot.transactions.none { it.id == id } && snapshot.trash.any { it.transaction.id == id }) {
                 val deleted = snapshot.trash.first { it.transaction.id == id }
@@ -324,8 +356,8 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                 }
             }
         }
-        pendingTransactionSave?.let { saved ->
-            if (snapshot.transactions.any { it == saved }) {
+        pendingTransactionSave?.let { receipt ->
+            snapshot.transactions.find { it.id == receipt.id && it.updatedAt == receipt.updatedAt }?.let { saved ->
                 val newTransaction = transactionId == null
                 savedEntry = saved
                 confirm()
@@ -340,7 +372,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                     snackbarScope.launch {
                         snackbar.currentSnackbarData?.dismiss()
                         if (snackbar.showSnackbar(EntryReceipt(saved)) == SnackbarResult.ActionPerformed &&
-                            editor == null && vm.snapshot.value.transactions.any { it.id == saved.id }) {
+                            editor == null && vm.loadedSnapshot.value?.transactions?.any { it.id == saved.id } == true) {
                             transactionId = saved.id
                             favoriteId = null
                             editor = "transaction"
@@ -371,7 +403,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                     if (reviewingPlanning) {
                         reviewingPlanning = false
                         reviewOverlay = false
-                        offlineTools = false
+                        review = null
                         forecastOpen = false
                         selectedRule = null
                         selectedDue = null
@@ -387,7 +419,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                         Icon(Icons.Default.ChevronLeft, null)
                         Text(when {
                             forecastOpen -> "返回資金預估"
-                            offlineTools -> "返回財務回顧"
+                            review != null -> "返回財務回顧"
                             reviewOrigin == 2 -> "返回帳戶"
                             else -> "返回總覽與待核對項目"
                         })
@@ -410,19 +442,9 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                             pageStates.removeState("assistant")
                             ai.reset(); aiStart = period.start.toString(); aiEnd = period.end.toString(); aiOpen = true
                         },
-                        onReview = { target ->
-                            when (target.kind) {
-                                ReviewKind.FUNDING -> { forecastOpen = true }
-                                ReviewKind.USD -> { settlementAccountId = target.id }
-                                ReviewKind.BILL -> { billingCard = target.id }
-                                ReviewKind.RECURRING -> reviewRecurring()
-                                ReviewKind.FOREIGN -> {
-                                    vm.dismissMessage(); transactionId = target.id; favoriteId = null; duplicateDraft = null
-                                    accountShortcutId = null; widgetEditor = false; editor = "transaction"
-                                }
-                            }
-                        },
-                        onWeekly = { pageStates.removeState("review-today"); reportMonday = null; offlineTools = true })
+                        onReview = ::inspect,
+                        onTrendMonth = { selected -> openTransactions(origin = 0, period = MonthRange(selected), monthKey = selected.toString()) },
+                        onWeekly = { selected -> pageStates.removeState("review"); review = ReviewDestination.selected(selected) })
                     1 -> TransactionsScreen(snapshot,
                         route?.month?.let(YearMonth::parse) ?: month,
                         { if (route != null) route = route?.copy(month = it.toString()) else monthText = it.toString() },
@@ -442,7 +464,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                         onTemplate = ::templateFrom, highlightId = savedEntry?.id, recordedOnly = route?.recordedOnly == true,
                         backLabel = route?.backLabel ?: "返回總覽"
                     ) {
-                        transactionId = it.id; favoriteId = null; editor = "transaction"
+                        editTransaction(it)
                     }
                     2 -> AccountsScreen(snapshot, { accountEditor = it?.id ?: "new" }, { reconciliationAccount = it.id }, { openTransactions(account = it.id, origin = 2) },
                         thresholdMinor = threshold, onForecast = { forecastOpen = true },
@@ -459,9 +481,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                         onSaveGoal = vm::saveGoal, onAllocate = vm::allocateGoal, onDeleteGoal = vm::deleteGoal,
                         notificationsEnabled = notificationsEnabled,
                         focusRuleId = selectedRule, focusDueDate = selectedDue,
-                        onTransaction = { transaction ->
-                            vm.dismissMessage(); transactionId = transaction.id; favoriteId = null; duplicateDraft = null; accountShortcutId = null; widgetEditor = false; editor = "transaction"
-                        },
+                        onTransaction = { editTransaction(it) },
                         onBudgetTransactions = { budget ->
                             openTransactions(origin = 3, major = budget.major, type = TransactionType.EXPENSE, monthKey = budget.month)
                         },
@@ -505,23 +525,20 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
             }
         }
 
-        if (offlineTools && !reviewingPlanning) pageStates.SaveableStateProvider("review-${reportMonday ?: "today"}") {
-          androidx.compose.runtime.key(reportMonday) {
-          EditorSheet("財務回顧", { offlineTools = false }, actions = {
-                TextButton(onClick = { weeklySettings = true }, modifier = Modifier.testTag("weekly-settings")) { Text("週報提醒") }
-                MoneyVisibilityButton("tools-privacy")
-            }) {
-            FinanceReviewPanel(snapshot, planningToday, reportMonday, threshold,
-                onTransaction = { tx ->
-                    vm.dismissMessage()
-                    transactionId = tx.id
-                    favoriteId = null
-                    editor = "transaction"
-                },
-                onInvestment = { symbol -> openInvestments(symbol) },
-                onForecast = { forecastOpen = true }, onReview = { reviewOverlay = true })
-          }
-          }
+        review?.takeUnless { reviewingPlanning }?.let { destination ->
+            pageStates.SaveableStateProvider("review") {
+                key(destination) {
+                    EditorSheet("財務回顧", { review = null }, actions = {
+                        TextButton(onClick = { weeklySettings = true }, modifier = Modifier.testTag("weekly-settings")) { Text("週報提醒") }
+                        MoneyVisibilityButton("tools-privacy")
+                    }) {
+                        FinanceReviewPanel(snapshot, planningToday, destination.monday, threshold,
+                            onTransaction = { editTransaction(it) },
+                            onInvestment = { openInvestments(it) }, onForecast = { forecastOpen = true },
+                            onReview = { reviewOverlay = true }, reviewPeriod = destination.period)
+                    }
+                }
+            }
         }
         if (weeklySettings) WeeklySettingsDialog(weeklyEnabled, weeklyAvailable, weeklyDenied, {
             weeklyEnabled = it
@@ -534,18 +551,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
         if (reviewOverlay && !reviewingPlanning) {
             val items = remember(snapshot, planningToday) { reviewItems(snapshot, planningToday, emptyList()) }
             if (items.isEmpty()) LaunchedEffect(Unit) { reviewOverlay = false }
-            else ReviewSheet(items, { reviewOverlay = false }) { target ->
-                when (target.kind) {
-                    ReviewKind.FUNDING -> forecastOpen = true
-                    ReviewKind.USD -> settlementAccountId = target.id
-                    ReviewKind.BILL -> billingCard = target.id
-                    ReviewKind.RECURRING -> reviewRecurring()
-                    ReviewKind.FOREIGN -> {
-                        vm.dismissMessage(); transactionId = target.id; favoriteId = null; duplicateDraft = null
-                        accountShortcutId = null; widgetEditor = false; editor = "transaction"
-                    }
-                }
-            }
+            else ReviewSheet(items, { reviewOverlay = false }, ::inspect)
         }
         if (aiOpen && !aiSettings) pageStates.SaveableStateProvider("assistant") {
             AiAssistantSheet(snapshot, MonthRange(YearMonth.parse(aiStart), YearMonth.parse(aiEnd)), aiState,
@@ -594,21 +600,26 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
         }
         billingCard?.let { id ->
             CardStatementSheet(snapshot, id, busy, message, { billingCard = null; editingBillMonth = null; requestedBillMonth = null },
-                vm::saveCardSetup, vm::saveCardBill, vm::confirmCardBill, requestedMonth = requestedBillMonth) { bill ->
-                ForeignStatementItems(snapshot, bill) { tx ->
-                    vm.dismissMessage(); transactionId = tx.id; favoriteId = null; duplicateDraft = null
-                    editingBillMonth = bill.month; accountShortcutId = null; widgetEditor = false; editor = "transaction"
-                }
+                vm::saveCardSetup, vm::saveCardBill, vm::confirmCardBill, requestedMonth = requestedBillMonth,
+                onStatementItem = { tx, bill -> editTransaction(tx, bill) }) { bill ->
+                ForeignStatementItems(snapshot, bill) { tx -> editTransaction(tx, bill) }
             }
         }
         reconciliationAccount?.let { id ->
-            ReconciliationSheet(snapshot, id, busy, message, { reconciliationAccount = null }, vm::reconcileAccount) { accountId ->
-                reconciliationAccount = null; openTransactions(account = accountId, origin = 2)
+            val draftKey = "reconcile-$id"
+            pageStates.SaveableStateProvider(draftKey) {
+                ReconciliationSheet(snapshot, id, busy, message, {
+                    pageStates.removeState(draftKey)
+                    reconciliationAccount = null
+                }, vm::reconcileAccount) { accountId ->
+                    reconciliationAccount = null
+                    openTransactions(account = accountId, origin = 2, resumeReconciliation = true)
+                }
             }
         }
         refundHistoryId?.let { id ->
             RefundHistorySheet(snapshot, id, busy, { refundHistoryId = null }) { refund ->
-                vm.dismissMessage(); transactionId = refund.id; favoriteId = null; duplicateDraft = null; editor = "transaction"
+                editTransaction(refund)
             }
         }
         if (editor != null && (editor != "account-shortcut" || snapshot.accounts.any { it.id == accountShortcutId && !it.archived })) {
@@ -621,7 +632,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                     billingMonth = editingBillMonth.takeIf { billingCard != null && original?.foreignCard != null },
                     autoKeyboard = autoEntryKeyboard && editor in listOf("transaction", "account-shortcut") && transactionId == null && favoriteId == null, busy = busy, feedback = message,
                     accountShortcut = if (editor == "account-shortcut") snapshot.accounts.find { it.id == accountShortcutId && !it.archived } else null,
-                    onClose = { editor = null; duplicateDraft = null; widgetEditor = false; pendingTransactionSave = null; pendingFavoriteSave = null },
+                    onClose = { editor = null; duplicateDraft = null; widgetEditor = false; editingPrevious = null; pendingTransactionSave = null; pendingFavoriteSave = null },
                     onSave = { tx, add -> submit(tx, add, false) },
                     onSaveAndContinue = { tx, add -> submit(tx, add, true) },
                     onCommitEntry = { tx, add, next, applyRules -> submit(tx, add, next, applyRules) },
@@ -630,11 +641,18 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                     lastEntryMessage = previousEntryId?.takeIf { editor == "transaction" && original == null }
                         ?.let { previous -> snapshot.transactions.find { it.id == previous } }
                         ?.let { savedLabel(it, snapshot, LocalAmountsHidden.current) },
+                    onEditPrevious = previousEntryId?.takeIf { editor == "transaction" && original == null }
+                        ?.let { id -> { vm.dismissMessage(); editingPrevious = id } },
                     seed = seed, onDuplicate = ::duplicateTransaction,
                     onRefund = ::newRefund,
                     onCreateCategory = vm::saveCategory, onCreateAccount = vm::saveAccount
                 )
             }
+        }
+        editingPrevious?.let { id ->
+            PreviousTransactionEditor(id, snapshot, busy, message, { vm.dismissMessage(); editingPrevious = null },
+                onSave = { before, changed -> vm.saveTransaction(changed, expectedOriginal = before) },
+                onSaved = { saved -> editingPrevious = null; savedEntry = saved; confirm() })
         }
         deleteTransaction?.let { tx ->
             TrashConfirmation(tx, busy, message,

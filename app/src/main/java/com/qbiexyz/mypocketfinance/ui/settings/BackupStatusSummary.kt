@@ -46,7 +46,7 @@ internal fun BackupHealth.workbookStatus(step: BackupStep?): CopyStatus = when (
 
 @Composable
 internal fun CloudSummary(
-    health: BackupHealth, linked: Boolean, pending: Boolean, transfer: CloudProgress?, job: String?,
+    health: BackupHealth, linked: Boolean, pending: Boolean?, transfer: CloudProgress?, job: String?,
     detailed: Boolean = false
 ) {
     val step = transfer?.step
@@ -56,9 +56,13 @@ internal fun CloudSummary(
             CopyRow("財務分析.xlsx", health.workbookStatus(step), "settings-workbook-summary")
         }
         if (step == null) {
-            if (pending) Text("帳本有新異動，尚未上傳", color = Caution, style = MaterialTheme.typography.bodySmall)
+            if (pending == true) Text("帳本有新異動，尚未上傳", color = Caution, style = MaterialTheme.typography.bodySmall)
+            if (linked && detailed && health.cloudLedger != null && health.zipStatus(null).state == CopyState.VERIFIED) {
+                if (pending == false) SettingsHint("帳務與上次驗證的 ZIP 相同，不含自動行情變化")
+                if (pending == null) SettingsHint("正在比對本機帳務…")
+            }
             if (health.alerts.isNotEmpty()) {
-                val partial = linked && health.excelError != null && !pending &&
+                val partial = linked && health.excelError != null && pending != true &&
                     health.zipStatus(null).state == CopyState.VERIFIED
                 val messages = health.alerts.joinToString("\n") {
                     if (!detailed && partial && it.issue == BackupIssue.EXCEL) "帳本 ZIP 已驗證，可供還原。Excel 尚未更新。"

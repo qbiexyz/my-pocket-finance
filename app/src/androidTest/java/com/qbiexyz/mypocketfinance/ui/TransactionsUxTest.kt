@@ -95,6 +95,36 @@ class TransactionsUxTest {
         assertNull(shortcut.resolve(updated.copy(categories = updated.categories.filter { it.major != "交通" })))
     }
 
+    @Test fun wideningAnEmptySearchKeepsItsOtherConditionsAndCanReturnToTheDay() {
+        val q = com.qbiexyz.mypocketfinance.ai.AiQuery("2026-09-11", "2026-09-11", "EXPENSE",
+            accountIds = listOf("card"), categoryIds = listOf("drink"), amountMode = AmountMode.GTE, amountValue = "10")
+        show(aiQuery = q)
+        item(hasTestTag("transaction-search")).performTextReplacement("相同")
+        compose.waitForInputLayout(compose.onNodeWithTag("transaction-search"))
+        item(hasTestTag("empty-whole-month")).performClick()
+        item(hasText("篩選結果 · 1 筆")).assertIsDisplayed()
+        item(hasTestTag("transaction-row-drink")).assertIsDisplayed()
+        item(hasTestTag("restore-search-window")).performClick()
+        item(hasText("篩選結果 · 0 筆")).assertIsDisplayed()
+        item(hasTestTag("empty-all-months")).performClick()
+        item(hasText("篩選結果 · 2 筆")).assertIsDisplayed()
+        item(hasTestTag("transaction-search")).assertTextContains("相同")
+        chip("remove-filter-account-card").assertExists()
+        chip("remove-filter-amount").assertExists()
+        item(hasTestTag("restore-search-window")).performClick()
+        item(hasText("2026-09-11～2026-09-11")).assertIsDisplayed()
+    }
+
+    @Test fun searchExplainsRoundedSplitMatchesAndKeepsTheWholeAmount() {
+        snapshot = snapshot.copy(transactions = listOf(Transaction("portions", "2026-10-11",
+            TransactionType.EXPENSE, "拆分", 10000L, "card", splits = listOf(
+                TransactionSplit("a", "meal", 8460L, "午餐"), TransactionSplit("b", "drink", 1540L, "紅茶")))))
+        show()
+        item(hasTestTag("transaction-search")).performTextReplacement("85")
+        item(hasTestTag("transaction-row-portions")).assertTextContains("−100")
+        compose.onNodeWithTag("split-match-portions", useUnmergedTree = true).assertTextContains("午餐 85", substring = true)
+    }
+
     @Test fun aiFilterOpensWithExactDayAccountAndAmountAndRemainsEditable() {
         val q = com.qbiexyz.mypocketfinance.ai.AiQuery("2026-09-12", "2026-09-12", "EXPENSE",
             accountIds = listOf("card"), categoryIds = listOf("drink"), amountMode = AmountMode.GTE, amountValue = "10")
@@ -350,6 +380,13 @@ class TransactionsUxTest {
         item(hasTestTag("filtered-totals")).assert(hasAnyDescendant(hasText("篩選結果 · 2 筆")))
             .assert(hasAnyDescendant(hasText("80")))
         item(hasTestTag("transaction-row-returned")).assertExists()
+        item(hasTestTag("transaction-search")).performTextReplacement("明天餐費")
+        item(hasTestTag("empty-all-months")).performClick()
+        item(hasTestTag("remove-cutoff")).performClick()
+        item(hasTestTag("transaction-row-future")).assertExists()
+        item(hasTestTag("restore-search-window")).performClick()
+        item(hasTestTag("remove-cutoff")).assertExists()
+        item(hasTestTag("transaction-search")).performTextClearance()
         item(hasTestTag("remove-cutoff")).performClick()
         item(hasTestTag("filtered-totals")).assert(hasAnyDescendant(hasText("篩選結果 · 3 筆")))
         item(hasTestTag("transaction-row-future")).assertExists()

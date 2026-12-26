@@ -271,6 +271,40 @@ class SettingsNavigationTest {
         assertEquals(listOf("backup", "backup"), events)
     }
 
+    @Test fun verifiedLedgerShowsItsOwnCheckTimeAndDoesNotCountFutureDatesAsPosted() {
+        val date = today().minusDays(1)
+        val entry = Transaction("posted", date.toString(), TransactionType.INCOME, "退款以外的收入", 6500, toAccountId = "bank")
+        snapshot.value = LedgerSnapshot(accounts = listOf(Account("bank", "銀行", AccountKind.BANK)),
+            transactions = listOf(entry, entry.copy(id = "future", date = today().plusDays(2).toString())))
+        status.value = BackupHealth("已驗證", zipTime = "10-19 20:00", excelTime = "10-19 20:01",
+            lastCheck = "最近檢查：10-20 20:00", nextCheck = "10-21 20:00", cloudLedger = BackupContent.of(snapshot.value).ledger)
+        show()
+        openCloud()
+        listItem("settings-cloud-list", hasText("本機最近交易日 · $date")).assertExists()
+        listItem("settings-cloud-list", hasText("最近檢查：10-20 20:00")).assertExists()
+        listItem("settings-cloud-list", hasText("帳務與上次驗證的 ZIP 相同", substring = true)).assertExists()
+        cloud("settings-backup-time").assert(hasText("10-21 20:00", substring = true))
+        compose.runOnIdle { snapshot.value = snapshot.value.copy(transactions = listOf(entry)) }
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText("帳本有新異動，尚未上傳").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(emptyList<String>(), events)
+    }
+
+    @Test fun changingConnectionWarnsBeforeAuthorizationAndRevertingClearsIt() {
+        compose.setContent {
+            PocketFinanceTheme { PCloudConnectionDialog(false, "public123", "original", {}, { _, _ -> error("No login expected") }) }
+        }
+        compose.onNodeWithTag("oauth-switch-warning").assertDoesNotExist()
+        compose.onNodeWithTag("oauth-folder").performScrollTo().performTextReplacement("elsewhere")
+        compose.onNodeWithTag("oauth-switch-warning").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("oauth-folder").performScrollTo().performTextReplacement("original")
+        compose.onNodeWithTag("oauth-switch-warning").assertDoesNotExist()
+        compose.onNodeWithTag("oauth-client-id").performScrollTo().performTextReplacement("other")
+        compose.onNodeWithTag("oauth-switch-warning").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("oauth-authorize").assertIsNotEnabled()
+    }
+
     @Test fun customConnectionRequiresPublicIdValidFolderAndExplicitConsent() {
         connected.value = false
         show()

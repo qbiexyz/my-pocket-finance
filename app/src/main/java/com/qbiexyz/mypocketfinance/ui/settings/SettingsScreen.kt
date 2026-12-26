@@ -73,10 +73,10 @@ internal fun SettingsScreen(
     val cloudBusy = busy || cloudJob != null || transfer != null
     val linked = connected && !health.reconnect
     val cloudLedger = health.cloudLedger
-    val pending by produceState(false, snapshot, linked, cloudLedger) {
-        value = linked && cloudLedger != null && withContext(Dispatchers.Default) {
-            BackupContent.of(snapshot).ledger != cloudLedger
-        }
+    val pending = if (!linked || cloudLedger == null) null else key(snapshot, cloudLedger) {
+        produceState<Boolean?>(null) {
+            value = withContext(Dispatchers.Default) { BackupContent.of(snapshot).ledger != cloudLedger }
+        }.value
     }
     val dailyTime = "%02d:%02d".format(Locale.ROOT, backupTimeMinutes / 60, backupTimeMinutes % 60)
     val cloudInfo = when {
@@ -227,7 +227,14 @@ internal fun SettingsScreen(
                         CloudConnection(health, linked, cloudBusy, transfer?.step != null,
                             onBackup, { authorize = true }, { disconnect = true })
                         CloudSummary(health, linked, pending, transfer, cloudJob, detailed = true)
-                        if (linked) health.lastCheck?.let { SettingsHint(it) }
+                        if (linked) {
+                            val today = rememberLedgerToday().toString()
+                            val latest = remember(snapshot.transactions, today) {
+                                snapshot.transactions.asSequence().map { it.date }.filter { it <= today }.maxOrNull()
+                            }
+                            SettingsHint("本機最近交易日 · " + (latest?.toString() ?: "尚無已入帳交易"))
+                            health.lastCheck?.let { SettingsHint(it) }
+                        }
                     }
                 }
                 item {
@@ -236,7 +243,9 @@ internal fun SettingsScreen(
                             dailyEnabled && linked, linked && !cloudBusy,
                             if (dailyEnabled && linked) "settings-daily-disable" else "settings-daily-setup",
                             { if (it) onSetup() else onDisable() })
-                        SettingsRow(Icons.Default.Schedule, "每日備份時間 · $dailyTime", "依手機當地時間",
+                        val next = health.nextCheck?.takeIf { linked && dailyEnabled }
+                        SettingsRow(Icons.Default.Schedule, "每日備份時間 · $dailyTime",
+                            if (next != null) "下次預計 $next（手機當地時間）" else "依手機當地時間",
                             { timeDialog = true }, !cloudBusy, Modifier.testTag("settings-backup-time"))
                         BackupRules()
                     }

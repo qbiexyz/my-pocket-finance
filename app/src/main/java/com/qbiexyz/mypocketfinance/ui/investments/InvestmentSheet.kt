@@ -33,6 +33,8 @@ internal fun InvestmentSheet(
     val today = rememberLedgerToday()
     val portfolio = remember(snapshot.investments, snapshot.accounts, snapshot.closeHistory, today) { Investments.portfolio(snapshot, today) }
     var symbol by rememberSaveable(initialSymbol) { mutableStateOf(initialSymbol) }
+    // Editing a fill replaces the detail dialog. Keep its selected order with the active holding.
+    var cashOrder by rememberSaveable(symbol) { mutableStateOf(false) }
     var history by rememberSaveable { mutableStateOf(false) }
     var order by rememberSaveable { mutableStateOf(HoldingOrder.MARKET_VALUE) }
     val historyState = rememberSaveableStateHolder()
@@ -60,7 +62,8 @@ internal fun InvestmentSheet(
                     if (initialBuyAccountId != null || initialEventId != null) onClose() else editingId = null
                 }, onSave, onDelete, initialAccountId = initialBuyAccountId ?: selectedAccount, thresholdMinor = thresholdMinor)
         }
-        selected != null -> EditorSheet(selected.name.ifBlank { selected.symbol }, {
+        selected != null -> historyState.SaveableStateProvider("position-${selected.symbol}") {
+          EditorSheet(selected.name.ifBlank { selected.symbol }, {
             if (initialSymbol != null) onClose() else symbol = null
         }, actions = { MoneyVisibilityButton("investment-detail-privacy") }) {
             val us = selected.us
@@ -111,7 +114,8 @@ internal fun InvestmentSheet(
                 TextButton(onClick = { newEvent(InvestmentKind.DIVIDEND) }, enabled = !busy,
                     modifier = Modifier.testTag("investment-dividend-selected")) { Icon(Icons.Default.Add, null); Text("配息") }
             }
-            InvestmentHistory(snapshot, symbol) { editingId = it }
+            InvestmentHistory(snapshot, selected.symbol, cashOrder, { cashOrder = it }) { editingId = it }
+          }
         }
         history -> historyState.SaveableStateProvider("investment-records") {
             EditorSheet("投資紀錄", { history = false }, actions = { MoneyVisibilityButton("investment-history-privacy") }) {
@@ -297,12 +301,35 @@ internal fun InvestmentKind.uiName() = when (this) {
 }
 
 @Composable
-private fun InvestmentHistory(snapshot: LedgerSnapshot, symbol: String?, onEdit: (String) -> Unit) {
+private fun InvestmentHistory(
+    snapshot: LedgerSnapshot, symbol: String?, byCash: Boolean = false,
+    onCashOrder: (Boolean) -> Unit = {}, onEdit: (String) -> Unit
+) {
     val filters = if (symbol == null) investmentFilters() else InvestmentFilter(symbol = symbol)
-    val rows = remember(snapshot.investments, filters) {
-        snapshot.investments.asReversed().filter(filters::matches).sortedByDescending { it.date }
+    val matching = remember(snapshot.investments, filters) {
+        snapshot.investments.asReversed().filter(filters::matches)
     }
-    var limit by rememberSaveable(filters) { mutableIntStateOf(25) }
+    val canSwitch = symbol != null && matching.any { it.kind != InvestmentKind.QUOTE }
+    val cashMode = canSwitch && byCash
+    if (canSwitch) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!cashMode, { onCashOrder(false) }, { Text("成交日") },
+                modifier = Modifier.testTag("investment-history-trade"))
+            FilterChip(cashMode, { onCashOrder(true) }, { Text("收付日") },
+                modifier = Modifier.testTag("investment-history-cash"))
+        }
+        if (cashMode) Text("僅列交割與股息，收付日未定的紀錄排在最後。", color = Muted,
+            style = MaterialTheme.typography.bodySmall)
+    }
+    val rows = remember(matching, cashMode) {
+        if (!cashMode) matching.sortedByDescending { it.date }
+        else matching.filterNot { it.kind == InvestmentKind.QUOTE }.sortedByDescending {
+            if (it.awaitingTwdSettlement) it.settlementDate.orEmpty() else it.cashDate
+        }
+    }
+    val accounts = remember(snapshot.accounts) { snapshot.accounts.associateBy { it.id } }
+    val today = rememberLedgerToday()
+    var limit by rememberSaveable(filters, cashMode) { mutableIntStateOf(25) }
     val format = moneyFormatter()
     val precise = exactMoneyFormatter()
     val hide = LocalAmountsHidden.current
@@ -322,20 +349,47 @@ private fun InvestmentHistory(snapshot: LedgerSnapshot, symbol: String?, onEdit:
                         InvestmentKind.DIVIDEND -> (if (us == null) "NT$ " else "實收 NT$ ") + format(event.amountMinor)
                         else -> "NT$ ${format(event.amountMinor)}"
                     }
-                    Text("${event.date} · $detail", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    val date = when {
+                        !cashMode -> event.date
+                        event.awaitingTwdSettlement && event.settlementDate == null -> "收付日待定"
+                        event.awaitingTwdSettlement -> "預計 ${event.cashDate}"
+                        else -> event.cashDate
+                    }
+                    Text("$date · $detail", color = Muted, style = MaterialTheme.typography.bodySmall)
                     if (us != null && event.kind == InvestmentKind.DIVIDEND) {
                         val details = listOfNotNull(
                             us.grossDividendUsdMinor?.let { "稅前 US$ ${precise(it)}" },
                             us.withholdingUsdMinor?.let { "預扣稅 US$ ${precise(it)}" }
                         )
                         if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Muted, style = MaterialTheme.typography.bodySmall)
-                    } else if (us != null && event.kind != InvestmentKind.QUOTE) {
-                        val net = us.settledTwdMinor
-                        val label = if (event.kind == InvestmentKind.BUY) "實扣" else "實收"
-                        Text(if (net == null) "待確認台幣收付" else "${event.cashDate} · $label NT$ ${format(net)}",
-                            color = Muted, style = MaterialTheme.typography.bodySmall)
-                    } else if (event.cashDate != event.date) Text("銀行交割　${event.cashDate}", color = Muted,
-                        style = MaterialTheme.typography.bodySmall)
+                    }
+                    val trade = event.kind == InvestmentKind.BUY || event.kind == InvestmentKind.SELL
+                    if (trade || event.kind == InvestmentKind.DIVIDEND) {
+                        val bank = event.bankAccountId?.let { accounts[it]?.name ?: "交割帳戶" } ?: "券商餘額"
+                        if (trade && (event.cashDate != event.date || cashMode && event.awaitingTwdSettlement && event.settlementDate == null)) {
+                            val day = when {
+                                cashMode -> "成交日　${event.date}"
+                                event.awaitingTwdSettlement -> "預計交割　${event.cashDate}"
+                                else -> "銀行交割　${event.cashDate}"
+                            }
+                            Text(day, color = Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        val cash = when {
+                            event.awaitingTwdSettlement -> "待確認台幣收付"
+                            !trade -> "股息入帳"
+                            else -> {
+                                val net = Investments.settlementMinor(event)
+                                val future = event.cashDate > today.toString()
+                                val label = when {
+                                    net < 0 -> if (future) "待扣" else "實扣"
+                                    else -> if (future) "待收" else "實收"
+                                }
+                                "$label NT$ ${format(kotlin.math.abs(net))}"
+                            }
+                        }
+                        Text("$bank · $cash", Modifier.testTag("investment-cash-line-${event.id}"),
+                            color = if (event.awaitingTwdSettlement) Caution else Muted, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 Icon(Icons.Default.ChevronRight, "編輯紀錄", tint = Muted)
             }

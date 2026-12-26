@@ -11,6 +11,37 @@ import org.junit.Test
 class ReconciliationChangesScreenTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun billContentsMatchStatementPeriodAndOpenTheSpecificRefund() {
+        val bill = CardBill("card", "2026-10", "bank", "2026-09-15", "2026-10-15", "2026-10-25", 8_000)
+        val charge = Transaction("buy", "2026-09-15", TransactionType.EXPENSE, "上月消費", 10_000,
+            fromAccountId = "card", categoryId = "food")
+        val refund = Transaction("refund", "2026-10-01", TransactionType.REFUND, "本期退款", 2_000,
+            toAccountId = "card", categoryId = "food", refundedTransactionId = "buy")
+        val next = charge.copy(id = "next", date = bill.closeDate)
+        val ledger = LedgerSnapshot(
+            accounts = listOf(Account("card", "刷卡", AccountKind.CREDIT), Account("bank", "銀行", AccountKind.BANK)),
+            categories = listOf(Category("food", "飲食", "餐點")),
+            transactions = listOf(charge, refund, next), planning = PlanningData(cardBills = listOf(bill)))
+        val hidden = mutableStateOf(false)
+        var selected: Pair<String, String>? = null
+        compose.setContent {
+            PocketFinanceTheme {
+                CompositionLocalProvider(LocalAmountsHidden provides hidden.value) {
+                    CardStatementSheet(ledger, "card", false, null, {}, {}, { _, _ -> }, { _, _ -> },
+                        requestedMonth = bill.month, onStatementItem = { item, draft -> selected = item.id to draft.month })
+                }
+            }
+        }
+        compose.onNodeWithTag("bill-items").performScrollTo().performClick()
+        compose.onNodeWithText("刷卡 100 · 退款 20").assertExists()
+        compose.onNodeWithTag("bill-item-buy").assertTextContains("上月消費")
+        compose.onNodeWithTag("bill-item-next").assertDoesNotExist()
+        compose.runOnIdle { hidden.value = true }
+        compose.onNodeWithText("刷卡 100 · 退款 20").assertDoesNotExist()
+        compose.onNodeWithTag("bill-item-refund").assertTextContains("••••").performScrollTo().performClick()
+        org.junit.Assert.assertEquals("refund" to bill.month, selected)
+    }
+
     @Test fun aSubDollarMismatchDoesNotLookSettledAndRespectsPrivacy() {
         val account = Account("cash", "錢包", AccountKind.CASH, 1_003L)
         val snapshot = LedgerSnapshot(accounts = listOf(account))

@@ -69,7 +69,8 @@ internal class AiViewModel @JvmOverloads constructor(application: Application, p
         AiUiState(summary = summary, analysis = analysis)
     }
     fun ask(snapshot: LedgerSnapshot, question: String, period: MonthRange, today: LocalDate) = run(snapshot) { key, model ->
-        val query = client.query(key, model, question, AiLedger.catalog(snapshot), today, period.start.atDay(1).toString(), period.end.atEndOfMonth().toString())
+        val dates = requireNotNull(period.postedWindow(today)) { "所選期間尚未開始，請選擇已入帳的日期。" }
+        val query = client.query(key, model, question, AiLedger.catalog(snapshot), today, dates.start.toString(), dates.end.toString())
         AiUiState(query = AiLedger.query(snapshot, query))
     }
     fun draft(snapshot: LedgerSnapshot, description: String, today: LocalDate) = run(snapshot) { key, model ->

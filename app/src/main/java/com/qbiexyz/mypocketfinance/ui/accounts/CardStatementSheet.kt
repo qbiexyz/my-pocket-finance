@@ -20,6 +20,7 @@ internal fun CardStatementSheet(
     snapshot: LedgerSnapshot, cardId: String, busy: Boolean, feedback: String?, onClose: () -> Unit,
     onSaveSetup: (CardBillingSetup) -> Unit, onSaveBill: (CardBill, CardBill?) -> Unit,
     onConfirm: (CardBill, CardPaymentReview) -> Unit, requestedMonth: String? = null,
+    onStatementItem: ((Transaction, CardBill) -> Unit)? = null,
     foreignItems: @Composable (CardBill) -> Unit = {}
 ) {
     val card = snapshot.accounts.find { it.id == cardId } ?: return
@@ -54,7 +55,7 @@ internal fun CardStatementSheet(
             val template = stored ?: setup?.let { CardStatements.template(it, month) }
             if (template == null) Text("本月沒有已儲存的帳單。", color = Muted)
             else key(cardId, monthText) {
-                StatementForm(snapshot, template, stored, busy, feedback, today, onSaveBill, onConfirm, foreignItems)
+                StatementForm(snapshot, template, stored, busy, feedback, today, onSaveBill, onConfirm, onStatementItem, foreignItems)
             }
         }
     }
@@ -97,6 +98,7 @@ private fun CardSetupForm(snapshot: LedgerSnapshot, card: Account, busy: Boolean
 @Composable
 private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: CardBill?, busy: Boolean, feedback: String?,
     today: LocalDate, onSave: (CardBill, CardBill?) -> Unit, onConfirm: (CardBill, CardPaymentReview) -> Unit,
+    onStatementItem: ((Transaction, CardBill) -> Unit)?,
     foreignItems: @Composable (CardBill) -> Unit) {
     val dismissInput = inputDismissAction()
     val hide = LocalAmountsHidden.current
@@ -122,10 +124,12 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
         val estimate = remember(snapshot.transactions, start, close, template.cardId, template.month) {
             CardStatements.estimate(snapshot, draft)
         }
-        val unconfirmed = remember(snapshot.transactions, start, close, template.cardId, template.month) {
-            snapshot.transactions.count { it.foreignCard?.confirmed == false && CardStatements.includes(it, draft) }
+        val included = remember(snapshot.transactions, start, close, template.cardId, template.month) {
+            snapshot.transactions.filter { CardStatements.includes(it, draft) }
         }
+        val unconfirmed = included.count { it.foreignCard?.confirmed == false }
         StatementEstimate(start, close, display(estimate), unconfirmed, actual?.toBigInteger()?.minus(estimate))
+        if (included.isNotEmpty()) StatementItems(included, draft, busy, onStatementItem)
         foreignItems(draft)
     } else {
         Text("請核對帳期開始與本月結帳日，再查看估算與明細。", color = Coral)
@@ -209,6 +213,44 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
             },
             confirmButton = { TextButton({ confirming = null; onConfirm(stored, frozen) }, enabled = !busy, modifier = Modifier.testTag("bill-confirm-final")) { Text("確認") } },
             dismissButton = { TextButton({ confirming = null }) { Text("取消") } })
+    }
+}
+
+@Composable
+private fun StatementItems(
+    included: List<Transaction>, bill: CardBill, busy: Boolean, onItem: ((Transaction, CardBill) -> Unit)?
+) {
+    val hidden = LocalAmountsHidden.current
+    val format = moneyFormatter()
+    ExpandableDetails("本期構成 · ${included.size} 筆", "bill-items") {
+        val sorted = remember(included) { included.asReversed().sortedByDescending { it.date } }
+        var limit by rememberSaveable(bill.cardId, bill.month) { mutableIntStateOf(20) }
+        val (charges, refunds) = remember(included) {
+            val (returns, purchases) = included.partition { it.type == TransactionType.REFUND }
+            purchases.sumOf { it.amountMinor.toBigInteger() } to returns.sumOf { it.amountMinor.toBigInteger() }
+        }
+        Column(Modifier.fillMaxWidth()) {
+            if (!hidden) Text("刷卡 ${money(charges)} · 退款 ${money(refunds)}",
+                style = MaterialTheme.typography.bodySmall, color = Muted)
+            sorted.take(limit).forEach { tx ->
+                val refund = tx.type == TransactionType.REFUND
+                TextButton(onClick = { onItem?.invoke(tx, bill) }, enabled = !busy && onItem != null,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("bill-item-${tx.id}")) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tx.title)
+                        val kind = when {
+                            refund -> "退款"
+                            tx.foreignCard?.confirmed == false -> "外幣待核對"
+                            tx.foreignCard != null -> "外幣刷卡"
+                            else -> "刷卡"
+                        }
+                        Text("${tx.date} · $kind", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(format(tx.amountMinor), color = if (refund) Mint else Paper)
+                }
+            }
+            if (limit < sorted.size) TextButton(onClick = { limit += 20 }) { Text("顯示更多明細") }
+        }
     }
 }
 

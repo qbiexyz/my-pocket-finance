@@ -52,6 +52,16 @@ internal fun TransactionRow(tx: Transaction, snapshot: LedgerSnapshot, onClick: 
             }
             Spacer(Modifier.height(4.dp))
             Text(detail, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (query.isNotBlank() && tx.splits.isNotEmpty() && !LedgerInsights.matchesMoney(tx.amountMinor, query)) {
+                val matched = tx.splits.filter { LedgerInsights.matchesMoney(it.amountMinor, query) }
+                if (matched.isNotEmpty()) {
+                    val first = matched.first()
+                    val label = first.title.ifBlank { snapshot.categories.find { it.id == first.categoryId }?.minor.orEmpty() }
+                    val more = if (matched.size > 1) " 等 ${matched.size} 項" else ""
+                    Text("拆分命中 $label ${format(first.amountMinor)}$more", Modifier.testTag("split-match-${tx.id}"),
+                        color = Accent, style = MaterialTheme.typography.labelSmall)
+                }
+            }
             TransactionSearch.snippet(tx, query)?.let { snippet ->
                 val highlight = MaterialTheme.colorScheme.primaryContainer
                 val annotated = buildAnnotatedString {

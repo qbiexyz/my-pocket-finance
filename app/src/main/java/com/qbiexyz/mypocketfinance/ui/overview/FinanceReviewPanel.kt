@@ -23,8 +23,21 @@ import java.util.Locale
 @Composable
 internal fun FinanceReviewPanel(
     snapshot: LedgerSnapshot, asOf: LocalDate, weekStart: String?, thresholdMinor: Long,
-    onTransaction: (Transaction) -> Unit, onInvestment: (String) -> Unit, onForecast: () -> Unit, onReview: () -> Unit
+    onTransaction: (Transaction) -> Unit, onInvestment: (String) -> Unit, onForecast: () -> Unit, onReview: () -> Unit,
+    reviewPeriod: MonthRange? = null
 ) {
+    if (reviewPeriod != null && weekStart == null) {
+        var periodMode by rememberSaveable(reviewPeriod.start.toString(), reviewPeriod.end.toString()) { mutableStateOf(true) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(periodMode, { periodMode = true }, { Text("所選期間") }, Modifier.testTag("review-period"))
+            FilterChip(!periodMode, { periodMode = false }, { Text("今日與週報") }, Modifier.testTag("review-current"))
+        }
+        if (periodMode) {
+            if (LocalAmountsHidden.current) Text("已隱藏金額與明細，點右上角眼睛即可查看。", color = Muted)
+            else ReviewPeriod(snapshot, reviewPeriod, asOf, onTransaction)
+            return
+        }
+    }
     val monday = FinancialAdvisor.mondayOf(asOf)
     // A deep link pins the period even if the user opens the notification on a later day.
     var pinned by rememberSaveable(weekStart) { mutableStateOf(weekStart) }
@@ -56,6 +69,44 @@ internal fun FinanceReviewPanel(
             FinanceReview.investments(snapshot, selected, minOf(asOf, selected.plusDays(6)))
         }) { week ->
             if (week != null) ReviewInvestments(week, selected, minOf(asOf, selected.plusDays(6)), onInvestment)
+        }
+    }
+}
+
+@Composable
+private fun ReviewPeriod(
+    snapshot: LedgerSnapshot, range: MonthRange, asOf: LocalDate, onTransaction: (Transaction) -> Unit
+) {
+    AdvisorCalculation(snapshot, range, asOf, calculate = { FinanceReview.period(snapshot, range, asOf) }) { result ->
+        if (result == null) {
+            Text("所選期間尚未開始，沒有已入帳的收支。", color = Muted)
+            return@AdvisorCalculation
+        }
+        val totals = result.totals
+        ReviewBlock("review-period-summary") {
+            Text("${result.window.start} ～ ${result.window.end}", color = Accent, style = MaterialTheme.typography.labelLarge)
+            Text("淨支出 ${money(totals.expenseMinor)}", style = MaterialTheme.typography.titleLarge)
+            Text("收入 ${money(totals.incomeMinor)}　結餘 ${money(totals.netMinor)}")
+            if (totals.refundMinor > 0L) Text("原始支出 ${money(totals.grossExpenseMinor)} · 退款 ${money(totals.refundMinor)}",
+                color = Muted, style = MaterialTheme.typography.bodySmall)
+            if (result.window.end < range.end.atEndOfMonth()) Text("截至今天，不含預登。", color = Muted)
+            if (result.rows.isEmpty()) Text("這段期間沒有已入帳交易。", color = Muted)
+            else ExpandableDetails("已入帳 ${result.rows.size} 筆 · 交易明細", "review-period-sources") {
+                AdvisorTransactions(result.rows, onTransaction, "period-tx")
+            }
+        }
+        if (result.categories.isNotEmpty()) ReviewBlock("review-period-categories") {
+            val prior = result.previous
+            Text(if (prior == null) "主要分類淨支出" else "分類淨支出變化", fontWeight = FontWeight.SemiBold)
+            Text(if (prior == null) "同期紀錄不足，暫不比較。" else "與 ${prior.start} ～ ${prior.end} 比較",
+                color = Muted, style = MaterialTheme.typography.bodySmall)
+            result.categories.take(3).forEach { item ->
+                val change = item.change?.let { " · ${changeText(it, 1)}" }.orEmpty()
+                Text("${item.major}　${money(item.amount)}$change")
+            }
+            if (prior != null) ExpandableDetails("查看上期交易", "review-period-previous") {
+                AdvisorTransactions(result.priorRows, onTransaction, "prior-tx")
+            }
         }
     }
 }
@@ -140,19 +191,19 @@ private fun ReviewForecast(
                         Text("今日已列帳交割 ${posted.sumOf { it.postedCount }} 筆 · 淨額 ${money(net)}",
                             color = Muted, style = MaterialTheme.typography.bodyMedium)
                     }
-                    val items = days.flatMap { day -> day.items.map { day.date to it } }
+                    val items = remember(snapshot, days) { FinanceReview.preview(snapshot, days) }
                     if (items.isEmpty() && first == null && posted.isEmpty()) Text("沒有已排定的銀行收付", color = Muted)
                     // Keep the first settlement visible even when several earlier scheduled payments fill the card.
-                    val firstTrade = items.indexOfFirst { it.second.isSettlement }
+                    val firstTrade = items.indexOfFirst { it.isSettlement }
                     val preview = if (firstTrade >= 3) items.take(2) + items[firstTrade] else items.take(3)
-                    preview.forEach { (date, item) ->
+                    preview.forEach { item ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            val whenDue = if (item.amountMinor == null) "待核對" else date.toString().takeLast(5).replace('-', '/')
+                            val whenDue = if (item.amountMinor == null) "待核對" else item.date.toString().takeLast(5).replace('-', '/')
                             Text("$whenDue · ${item.label}",
                                 Modifier.weight(1f), color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.width(8.dp))
-                            AmountText(item.amountMinor?.let { if (it >= 50L) "+${money(it)}" else money(it) } ?: "待確認",
+                            AmountText(item.amountMinor?.let { if (!item.isTransfer && it >= 50L) "+${money(it)}" else money(it) } ?: "待確認",
                                 Modifier.weight(.65f).wrapContentWidth(Alignment.End), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
@@ -228,6 +279,7 @@ private fun ReviewMonth(snapshot: LedgerSnapshot, asOf: LocalDate, onTransaction
                 val label = if (it.unknownSettlements == 0) "月底預估銀行餘額" else "月底已知收付後餘額"
                 Text("$label ${money(it.projected)}", Modifier.testTag("review-month-balance"),
                     style = MaterialTheme.typography.titleMedium)
+                PendingIncomeNote(it)
                 Text(if (it.unknownSettlements == 0) "含預計固定收支，未含尚未記錄的日常開支。"
                     else "另有 ${it.unknownSettlements} 筆交割金額待確認，未計入。",
                     color = Muted, style = MaterialTheme.typography.bodySmall)

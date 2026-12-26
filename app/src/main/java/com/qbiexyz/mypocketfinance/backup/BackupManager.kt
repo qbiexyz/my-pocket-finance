@@ -38,7 +38,8 @@ data class BackupHealth(
     val probePassed: Boolean = false,
     val directory: String? = null,
     val account: String? = null,
-    val clientId: String? = null
+    val clientId: String? = null,
+    val nextCheck: String? = null
 ) {
     val needsAttention get() = alerts.any { it.issue != BackupIssue.DELAY }
     val reconnect get() = alerts.any { it.issue == BackupIssue.RECONNECT }
@@ -270,10 +271,11 @@ class BackupManager(
         val delayed = if (enabled) dueSlot()?.let {
             BackupAlert(BackupIssue.DELAY, "待補傳：原預定 ${time(it.toEpochMilli())}，等待網路／系統允許")
         } else null
+        val nextCheck = if (enabled) time(DailyBackupSchedule.nextSlot(clock.instant(), zone(), timeMinutes()).toEpochMilli()) else null
         val details = buildList {
             if (enabled) {
                 add("每日 %02d:%02d（手機當地時間）".format(timeMinutes() / 60, timeMinutes() % 60))
-                add("下次預定：" + time(DailyBackupSchedule.nextSlot(clock.instant(), zone(), timeMinutes()).toEpochMilli()))
+                add("下次預定：$nextCheck")
                 delayed?.let { add(it.message) }
             } else add("已連線 pCloud · 每日備份未啟用")
             checkLabel?.let { add(it) }
@@ -292,7 +294,7 @@ class BackupManager(
             excelBehind = cloudLedger != null && cloudLedger != status.getString("excel_ledger", null),
             probe = status.getString(BackupDiagnostics.PROBE, null), probePassed = status.getBoolean(BackupDiagnostics.PROBE_OK, false),
             directory = status.getString("directory", null), account = status.getString("account", null),
-            clientId = status.getString("client_id", null)
+            clientId = status.getString("client_id", null), nextCheck = nextCheck
         )
     }
 

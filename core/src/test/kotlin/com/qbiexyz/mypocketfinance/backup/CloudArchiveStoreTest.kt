@@ -47,7 +47,9 @@ class CloudArchiveStoreTest {
         assertEquals(day(23), store.restore(day(23)).decodeToString())
         assertFailsWith<IllegalArgumentException> { store.restore(CloudArchiveStore.WORKBOOK) }
         for (name in listOf(day(23), CloudArchiveStore.WORKBOOK)) {
-            assertFailsWith<CloudException> { store.publish(name, "replacement") { fail("No payload needed") } }
+            val error = assertFailsWith<CloudException> { store.publish(name, "replacement") { fail("No payload needed") } }
+            assertTrue(error.message.orEmpty().contains(name))
+            assertTrue(error.message.orEmpty().contains("已保留原檔"))
         }
         assertFailsWith<IllegalStateException> { store.prune(day(23)) }
         publish(day(24))

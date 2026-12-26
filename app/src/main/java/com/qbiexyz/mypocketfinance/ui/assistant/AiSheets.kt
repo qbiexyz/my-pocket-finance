@@ -65,7 +65,12 @@ internal fun AiAssistantSheet(snapshot: LedgerSnapshot, period: MonthRange, stat
             FinancialAdvisorPanel(snapshot, state, onSettings, onAdvisorAsk, onTransaction, onAdvisorInvestment)
             return@EditorSheet
         }
-        Text(if (period.start == period.end) "預設期間：${period.start}" else "預設期間：${period.start}～${period.end}", color = Muted)
+        val dates = period.postedWindow(rememberLedgerToday())
+        Text(when {
+            dates == null -> "所選期間尚未開始，請先選擇已入帳的月份。"
+            queryMode -> "預設查詢 ${dates.start} ～ ${dates.end}"
+            else -> "解讀已入帳收支 ${dates.start} ～ ${dates.end}"
+        }, color = Muted, modifier = Modifier.testTag("ai-posted-dates"))
         if (!state.configured) {
             Text("先設定你的 OpenAI API key，再使用 AI 功能。", color = Muted)
             Button(onClick = onSettings, Modifier.testTag("ai-open-settings")) { Text("AI 設定") }
@@ -74,7 +79,7 @@ internal fun AiAssistantSheet(snapshot: LedgerSnapshot, period: MonthRange, stat
                 label = { Text("例如：上個月飲料花多少？") }, minLines = 2, maxLines = 4, enabled = !state.busy)
             Text(if (queryMode) "傳送這次問題與帳戶分類名稱；交易查詢及加總在手機完成。" else "傳送所選期間的收支與分類彙總；不傳逐筆交易。", color = Muted, style = MaterialTheme.typography.bodySmall)
             Button(onClick = { dismissInput(); showRows = false; if (queryMode) onAsk(question) else onAnalyze() },
-                enabled = !state.busy && (!queryMode || question.isNotBlank()), modifier = Modifier.fillMaxWidth().testTag("ai-send")) {
+                enabled = dates != null && !state.busy && (!queryMode || question.isNotBlank()), modifier = Modifier.fillMaxWidth().testTag("ai-send")) {
                 Text(if (state.busy) "處理中…" else if (queryMode) "查詢帳本" else "解讀這個期間")
             }
         }
@@ -85,6 +90,10 @@ internal fun AiAssistantSheet(snapshot: LedgerSnapshot, period: MonthRange, stat
             else {
                 val summary = state.summary!!
                 val totals = summary["totals"]!!.jsonObject
+                val analyzed = summary.getValue("period").jsonObject
+                if (dates?.end?.toString() != analyzed.text("endDate")) {
+                    Text("上次解讀截至 ${analyzed.text("endDate")}，可重新解讀更新。", color = Caution)
+                }
                 Text("本機計算 · ${summary["transactionCount"]} 筆", style = MaterialTheme.typography.titleMedium)
                 Text("收入 ${totals.twd("income")} · 淨支出 ${totals.twd("netExpense")} · 結餘 ${totals.twd("balance")}")
                 state.analysis.points.forEach { point ->

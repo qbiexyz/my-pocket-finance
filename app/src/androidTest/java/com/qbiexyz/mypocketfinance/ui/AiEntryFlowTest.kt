@@ -259,10 +259,13 @@ class AiEntryFlowTest {
         try {
             render()
             compose.onNodeWithTag("entry-title").performScrollTo().performTextInput("早餐店 85")
-            compose.onNodeWithTag("quick-expense-fill").performScrollTo().performClick()
+            compose.tapAfterScroll(compose.onNodeWithTag("quick-expense-fill"))
             compose.onNodeWithTag("entry-amount").assertTextContains("85")
+            compose.onNodeWithTag("entry-title").assertTextContains("早餐店")
+            assertTrue(saved.isEmpty())
             compose.onNodeWithTag("save-transaction").performClick()
             compose.runOnIdle {
+                assertEquals(8500L, saved.single().amountMinor)
                 assertEquals("meal", saved.single().categoryId)
                 assertEquals("card", saved.single().fromAccountId)
                 assertEquals(0, calls.get())
@@ -270,9 +273,24 @@ class AiEntryFlowTest {
         } finally { rules.edit().remove("早餐店").commit() }
     }
 
-    private fun render(seed: Transaction? = null) {
+    @Test fun keyboardNextAndDoneFillOnceWithoutMovingFocusBackOrSaving() {
+        render(autoKeyboard = true)
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("entry-amount") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("entry-amount").performImeAction()
+        compose.onNodeWithTag("entry-title").assertIsFocused().performTextInput("晚餐 125")
+        compose.onNodeWithTag("entry-title").performImeAction()
+        compose.onNodeWithTag("entry-amount").assertTextContains("125").assertIsNotFocused()
+        compose.onNodeWithTag("entry-title").assertTextContains("晚餐").assertIsNotFocused()
+        compose.onNodeWithTag("quick-expense-fill").assertDoesNotExist()
+        assertTrue(saved.isEmpty())
+        assertEquals(0, calls.get())
+    }
+
+    private fun render(seed: Transaction? = null, autoKeyboard: Boolean = false) {
         compose.setContent { PocketFinanceTheme { Surface {
-            if (visible) TransactionEditor(fixture, null, null, false, false, false, null, { visible = false },
+            if (visible) TransactionEditor(fixture, null, null, false, autoKeyboard, false, null, { visible = false },
                 { tx, _ -> saved += tx; visible = false }, {}, {}, seed = seed, ai = ai,
                 onCommitEntry = { tx, _, _, afterSave ->
                     saved += tx

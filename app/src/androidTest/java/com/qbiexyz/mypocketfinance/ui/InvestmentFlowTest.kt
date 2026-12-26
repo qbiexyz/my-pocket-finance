@@ -243,6 +243,33 @@ class InvestmentFlowTest {
         compose.onNodeWithTag("investment-profit-${dates.first()}").assert(hasAnyDescendant(hasText("證交所收盤價　••••")))
     }
 
+    @Test fun singleStockCashOrderUsesActualBankMovementAndRetainsOrderOnReturn() {
+        val day = today().minusDays(10)
+        val first = InvestmentEvent("first", day.toString(), InvestmentKind.BUY, "0050",
+            shares = 10, priceMinor = 10_000, bankAccountId = bank.id, feeMinor = 500, settlementDate = day.plusDays(5).toString())
+        val second = first.copy(id = "second", date = day.plusDays(1).toString(), bankAccountId = brokerage.id,
+            settlementDate = day.plusDays(2).toString())
+        snapshot = snapshot.copy(accounts = listOf(bank, brokerage), investments = listOf(first, second))
+        show()
+        button("holding-0050")
+        fun firstRowId(): String {
+            val events = hasTestTag("investment-event-first") or hasTestTag("investment-event-second")
+            return compose.onAllNodes(events).fetchSemanticsNodes().first().config[androidx.compose.ui.semantics.SemanticsProperties.TestTag]
+        }
+        assertEquals("investment-event-second", firstRowId())
+        button("investment-history-cash")
+        assertEquals("investment-event-first", firstRowId())
+        compose.onNodeWithTag("investment-cash-line-first", useUnmergedTree = true).assertTextEquals("玉山銀行 · 實扣 NT$ 1,005")
+        compose.runOnIdle { hiddenAmounts = true }
+        compose.onNodeWithTag("investment-cash-line-second", useUnmergedTree = true).assertTextEquals("玉山證券 · 實扣 NT$ ••••")
+        compose.runOnIdle { hiddenAmounts = false }
+        button("investment-event-first")
+        compose.onNodeWithTag("investment-save").performClick()
+        compose.waitUntil(7_000) { compose.onAllNodesWithTag("investment-history-cash").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("investment-history-cash").assertIsSelected()
+        assertEquals("investment-event-first", firstRowId())
+    }
+
     @Test fun directBankTradeAndRevaluationExposeProfitAndPreserveOneEventOnCorrection() {
         show()
         button("investment-add")

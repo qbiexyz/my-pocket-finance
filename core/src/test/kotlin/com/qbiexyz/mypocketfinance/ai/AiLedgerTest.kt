@@ -123,7 +123,16 @@ class AiLedgerTest {
             Transaction("c", "2026-02-10", TransactionType.EXPENSE, "C", 1_500, "cash", categoryId = "meal"),
             Transaction("d", "2026-02-20", TransactionType.EXPENSE, "D", 9_000, "cash", categoryId = "meal"))
         val result = AiLedger.summary(snapshot.copy(transactions = rows, trash = emptyList()), MonthRange(period.end), LocalDate.of(2026, 2, 15))
-        assertEquals("105.00", result.getValue("totals").jsonObject.amount("netExpense"))
+        assertEquals("15.00", result.getValue("totals").jsonObject.amount("netExpense"))
+        assertEquals("15.00", result.getValue("categories").jsonArray.single().jsonObject.amount("netExpense"))
+        assertEquals(1, result.getValue("transactionCount").jsonPrimitive.int)
+        assertEquals("2026-02-15", result.getValue("period").jsonObject.amount("endDate"))
+        val custom = AiLedger.summary(snapshot.copy(transactions = rows), period, LocalDate.of(2026, 2, 15))
+        assertEquals("65.00", custom.getValue("totals").jsonObject.amount("netExpense"))
+        assertEquals("2026-02-15", custom.getValue("period").jsonObject.amount("endDate"))
+        assertFailsWith<IllegalArgumentException> {
+            AiLedger.summary(snapshot, MonthRange(period.end), LocalDate.of(2026, 1, 31))
+        }
         val comparison = result.getValue("comparison").jsonObject
         assertEquals("sameElapsedDays", comparison.amount("mode"))
         assertEquals("2026-02-15", comparison.amount("currentEndDate"))
@@ -133,6 +142,10 @@ class AiLedgerTest {
     }
 
     @Test fun refundOnlyMonthAndCalendarEdgesRemainExplicit() {
+        val crossMonth = AiLedger.summary(snapshot, MonthRange(period.end), LocalDate.of(2026, 2, 4))
+        assertEquals("30.00", crossMonth.getValue("totals").jsonObject.amount("netExpense"))
+        assertEquals("20.00", crossMonth.getValue("totals").jsonObject.amount("refund"))
+        assertEquals(3, crossMonth.getValue("transactionCount").jsonPrimitive.int)
         val result = AiLedger.summary(snapshot.copy(transactions = snapshot.transactions.filter { it.type in setOf(TransactionType.EXPENSE, TransactionType.REFUND) && it.id != "drink-private-id" }), MonthRange(period.end), LocalDate.of(2026, 3, 1))
         assertEquals("-20.00", result.getValue("totals").jsonObject.amount("netExpense"))
         assertEquals("-20.00", result.getValue("categories").jsonArray.single().jsonObject.amount("netExpense"))

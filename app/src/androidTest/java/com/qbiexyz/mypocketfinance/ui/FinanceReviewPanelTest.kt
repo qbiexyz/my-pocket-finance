@@ -35,6 +35,37 @@ class FinanceReviewPanelTest {
         compose.waitUntil(10000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun historicalPeriodStartsWithOnlyThatPeriodsTransactionsAndRespectsPrivacy() {
+        val november = java.time.YearMonth.of(2026, 11)
+        val archive = snapshot.copy(transactions = snapshot.transactions +
+            snapshot.transactions.first().copy(id = "nov", date = "2026-11-03", title = "十一月早餐"))
+        var selected = ""
+        var hidden by mutableStateOf(false)
+        compose.setContent {
+            PocketFinanceTheme { Surface { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                CompositionLocalProvider(LocalAmountsHidden provides hidden) {
+                    FinanceReviewPanel(archive, sunday, null, 500_000,
+                        { selected = it.id }, {}, {}, {}, reviewPeriod = MonthRange(november))
+                }
+            } } }
+        }
+        waitForTag("review-period-summary")
+        compose.onNodeWithText("2026-11-01 ～ 2026-11-30").assertExists()
+        compose.onNodeWithTag("review-today").assertDoesNotExist()
+        compose.onNodeWithTag("review-forecast").assertDoesNotExist()
+        compose.onNodeWithTag("review-period-sources").performScrollTo().performClick()
+        compose.onNodeWithTag("period-tx-nov").performScrollTo().performClick()
+        assertEquals("nov", selected)
+        compose.onNodeWithTag("period-tx-sun").assertDoesNotExist()
+        compose.runOnIdle { hidden = true }
+        compose.onNodeWithTag("review-period-summary").assertDoesNotExist()
+        compose.onNodeWithText("十一月早餐", substring = true).assertDoesNotExist()
+        compose.runOnIdle { hidden = false }
+        compose.onNodeWithTag("review-current").performScrollTo().performClick()
+        waitForTag("review-today")
+        compose.onNodeWithTag("review-period-summary").assertDoesNotExist()
+    }
+
     @Test fun pinnedWeekStaysOnSundayAfterMidnightAndOpensSourcesAndCurrentWeek() {
         var today by mutableStateOf(sunday)
         var selected = ""

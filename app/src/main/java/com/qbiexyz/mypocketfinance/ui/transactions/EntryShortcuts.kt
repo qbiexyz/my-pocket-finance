@@ -22,7 +22,9 @@ import com.qbiexyz.mypocketfinance.core.TransactionType
 import java.time.Instant
 
 @Composable
-internal fun QuickNamesRow(names: List<String>, title: String, enabled: Boolean, onName: (String) -> Unit) {
+internal fun QuickNamesRow(
+    names: List<String>, title: String, enabled: Boolean, preview: (String) -> String, onName: (String) -> Unit
+) {
     if (names.isEmpty()) return
     var showAll by rememberSaveable { mutableStateOf(false) }
     val dismiss = inputDismissAction()
@@ -34,16 +36,24 @@ internal fun QuickNamesRow(names: List<String>, title: String, enabled: Boolean,
                     modifier = Modifier.widthIn(max = 150.dp).semantics { contentDescription = "填入常用名稱 $name" })
             }
         }
-        if (names.size > 4) TextButton(onClick = { dismiss(); showAll = true }, enabled = enabled,
+        TextButton(onClick = { dismiss(); showAll = true }, enabled = enabled,
             contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.testTag("entry-all-names")) { Text("全部") }
     }
     if (showAll) SelectionSheet("常用名稱", { showAll = false }) {
+        var query by rememberSaveable { mutableStateOf("") }
+        if (names.size > 4) OutlinedTextField(query, { query = it }, label = { Text("搜尋常用名稱") },
+            singleLine = true, modifier = Modifier.fillMaxWidth().testTag("entry-name-search"))
+        val found = names.filter { it.contains(query.trim(), ignoreCase = true) }
+        if (found.isEmpty()) Text("找不到相符名稱，請換個關鍵字。", color = Muted)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = pickerHeight())
             .testTag("entry-name-options")) {
-            items(names, key = { it }) { name ->
+            items(found, key = { it }) { name ->
                 TextButton(onClick = { showAll = false; onName(name) }, enabled = enabled,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("entry-name-$name")) {
-                    Text(name, Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text(name)
+                        Text(preview(name), style = MaterialTheme.typography.bodySmall, color = Muted)
+                    }
                     if (title == name) Text("目前名稱", color = Muted, style = MaterialTheme.typography.labelMedium)
                 }
             }
@@ -92,7 +102,7 @@ internal fun RecentPaymentAccounts(snapshot: LedgerSnapshot, selectedId: String?
 }
 
 @Composable
-internal fun EntryActions(busy: Boolean, favoriteOnly: Boolean, allowContinue: Boolean, onSave: (Boolean) -> Unit) {
+internal fun EntryActions(busy: Boolean, favoriteOnly: Boolean, allowContinue: Boolean, nestedEdit: Boolean, onSave: (Boolean) -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (allowContinue) {
@@ -103,9 +113,9 @@ internal fun EntryActions(busy: Boolean, favoriteOnly: Boolean, allowContinue: B
             }
         }
         Button(onClick = { onSave(false) }, enabled = !busy,
-            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("save-transaction"),
+            modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag(if (nestedEdit) "save-previous-entry" else "save-transaction"),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp), shape = shape) {
-            Text(if (busy) "儲存中…" else if (favoriteOnly) "儲存常用項目" else "儲存交易")
+            Text(if (busy) "儲存中…" else if (favoriteOnly) "儲存常用項目" else if (nestedEdit) "更新上一筆" else "儲存交易")
         }
     }
 }

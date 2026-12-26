@@ -1,6 +1,8 @@
 package com.qbiexyz.mypocketfinance.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material3.*
@@ -98,6 +100,18 @@ internal fun UsInvestmentEditor(
     var shares by rememberSaveable { mutableStateOf(initialShares) }
     var price by rememberSaveable { mutableStateOf(initialPrice) }
     var twd by rememberSaveable { mutableStateOf(initialTwd) }
+    // A broker's actual debit/credit belongs to a particular execution. Compare
+    // normalized values, so retyping the same price or reverting an edit is safe.
+    fun execution(side: InvestmentKind, ticker: String, quantity: String, unitPrice: String, tradeDate: String): String {
+        val qty = quantity.trim().toLongOrNull()
+        val priceMinor = runCatching { Ledger.parseAmount(unitPrice) }.getOrNull()
+        return "${side.name}|${ticker.trim().uppercase(Locale.ROOT)}|$qty|$priceMinor|$tradeDate"
+    }
+    val terms = execution(kind, symbol, shares, price, date)
+    var acceptedTerms by rememberSaveable(id) {
+        mutableStateOf(execution(firstKind, firstSymbol, initialShares, initialPrice, firstDate))
+    }
+    var reviewingCash by rememberSaveable(id) { mutableStateOf(false) }
     var rate by rememberSaveable { mutableStateOf(initialRate) }
     var dividendDay by rememberSaveable { mutableStateOf(firstDividendDay) }
     var dividendTwd by rememberSaveable { mutableStateOf(initialDividend) }
@@ -111,6 +125,7 @@ internal fun UsInvestmentEditor(
     val quote = kind == InvestmentKind.QUOTE
     val dividend = kind == InvestmentKind.DIVIDEND
     val trade = kind == InvestmentKind.BUY || kind == InvestmentKind.SELL
+    val needsReview = trade && twd.isNotBlank() && terms != acceptedTerms
     val tradeDay = LocalDate.parse(date)
     val suggested = remember(kind, tradeDay) { if (trade) UsSettlementCalendar.estimate(tradeDay, kind) else null }
     val cashDay = manualCashDay ?: suggested?.toString()
@@ -151,11 +166,19 @@ internal fun UsInvestmentEditor(
     }
     EditorSheet(if (original == null) "新增美股紀錄" else "編輯美股紀錄", close, closeEnabled = !busy,
         footer = {
-            FormFooter(busy, error, feedback, if (trade && twd.isBlank()) "儲存為待確認" else "儲存紀錄",
+            val saveLabel = when {
+                needsReview -> "核對台幣收付"
+                trade && twd.isBlank() -> "儲存為待確認"
+                else -> "儲存紀錄"
+            }
+            FormFooter(busy, error, feedback, saveLabel,
                 "investment-save", {
                     val event = try { assemble() } catch (e: IllegalArgumentException) { error = e.message; return@FormFooter }
                     error = null
-                    onSave(event)
+                    if (needsReview) {
+                        dismissInput()
+                        reviewingCash = true
+                    } else onSave(event)
                 })
         }) {
         if (switchMarket != null) InvestmentMarketPicker(true, dirty, busy, switchMarket)
@@ -180,9 +203,16 @@ internal fun UsInvestmentEditor(
         if (trade) {
             PlanningCard("investment-us-settlement", compact = true) {
                 Text("台幣交割", color = Accent, style = MaterialTheme.typography.titleSmall)
-                PlanningTextField(twd, { twd = it; error = null },
+                PlanningTextField(twd, {
+                    if (it != twd) acceptedTerms = terms
+                    twd = it
+                    error = null
+                },
                     if (receive) "實收台幣（已扣費稅）" else "實扣台幣（含費稅）", "investment-us-twd", busy, amount = true)
                 if (twd.isBlank()) Text("填券商實際收付額，留白則保留待核對。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (needsReview) Text("成交內容已變更。請重填台幣金額，或於儲存前確認原金額。",
+                    color = Caution, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("investment-us-stale"))
                 UsExecutionSummary(shares, price, twd)
             }
         }
@@ -228,10 +258,46 @@ internal fun UsInvestmentEditor(
                     Text("改用預填日期 $suggested")
                 }
             }
-            TradeCashPreview(snapshot, runCatching { assemble() }.getOrNull(), thresholdMinor)
+            if (!needsReview) TradeCashPreview(snapshot, runCatching { assemble() }.getOrNull(), thresholdMinor)
         }
         if (original != null) TextButton(onClick = { dismissInput(); onDelete() }, enabled = !busy,
             modifier = Modifier.testTag("investment-delete")) { Text("刪除這筆紀錄", color = Coral) }
+    }
+    if (reviewingCash && needsReview) {
+        val hidden = LocalAmountsHidden.current
+        // A one-time reveal applies only to this dialog, never the rest of the app.
+        var revealed by remember(hidden, terms, twd, cashDay) { mutableStateOf(false) }
+        val masked = hidden && !revealed
+        val side = if (receive) "賣出" else "買進"
+        val action = if (receive) "實收" else "實扣"
+        AlertDialog(
+            onDismissRequest = { reviewingCash = false },
+            title = { Text("沿用原台幣金額？") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("成交日 $date")
+                    Text("$side ${symbol.trim().uppercase(Locale.ROOT)}" + if (masked) " · ••••" else " · $shares 股 × US$ $price")
+                    Text("收付日 $cashDay")
+                    Text("$action NT$ " + if (masked) "••••" else twd)
+                    Text("請依券商明細核對含費稅的實際收付。", color = Muted)
+                }
+            },
+            confirmButton = {
+                if (masked) {
+                    TextButton(enabled = !busy, onClick = { revealed = true },
+                        modifier = Modifier.testTag("investment-us-reveal-amount")) { Text("顯示金額以核對") }
+                } else TextButton(enabled = !busy, modifier = Modifier.testTag("investment-us-confirm-amount"), onClick = {
+                    reviewingCash = false
+                    val event = try { assemble() } catch (e: IllegalArgumentException) {
+                        error = e.message
+                        return@TextButton
+                    }
+                    acceptedTerms = terms
+                    onSave(event)
+                }) { Text("金額正確，儲存") }
+            },
+            dismissButton = { TextButton(onClick = { reviewingCash = false }) { Text("返回修改") } }
+        )
     }
     if (picking != null) {
         val initialDay = when (picking) {

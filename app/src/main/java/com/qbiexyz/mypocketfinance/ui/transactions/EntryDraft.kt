@@ -59,3 +59,11 @@ internal data class ExpenseForm(
     val favorite: Boolean, val requireAccount: Boolean, val categoryFromName: Boolean,
     val foreign: ForeignCardCharge?, val requestRate: Boolean, val accountChosen: Boolean, val amountEntered: Boolean
 ) : java.io.Serializable
+
+/** Only the current form can be saved. Alternate types live for the lifetime of this editor. */
+internal data class TypeDraft(val form: ExpenseForm, val destination: String?) : java.io.Serializable
+
+/** Pending preferences apply only to the expense title and target that the user checked. */
+internal data class PendingTitleRule(val name: String, val target: String, val enabled: Boolean) : java.io.Serializable {
+    fun choiceFor(title: String, id: String?): Boolean? = enabled.takeIf { name == title && target == id }
+}

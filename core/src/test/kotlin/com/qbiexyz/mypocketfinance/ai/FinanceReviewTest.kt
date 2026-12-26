@@ -15,6 +15,80 @@ class FinanceReviewTest {
     private fun expense(id: String, date: LocalDate, amount: Long, category: String = "food") =
         Transaction(id, date.toString(), TransactionType.EXPENSE, id, amount, fromAccountId = "bank", categoryId = category)
 
+    @Test fun selectedPeriodClipsCurrentMonthAndComparesEqualCalendarSpans() {
+        val november = java.time.YearMonth.of(2026, 11)
+        val period = MonthRange(november, november.plusMonths(1))
+        val model = ledger.copy(transactions = listOf(
+            expense("sep", LocalDate.of(2026, 9, 13), 1200),
+            expense("oct", LocalDate.of(2026, 10, 27), 1000),
+            expense("later", LocalDate.of(2026, 10, 28), 3000),
+            expense("nov", LocalDate.of(2026, 11, 2), 800),
+            expense("dec", sunday, 4000).copy(categoryId = null, splits = listOf(
+                TransactionSplit("meal", "food", 2000), TransactionSplit("rent", "home", 2000))),
+            Transaction("refund", sunday.toString(), TransactionType.REFUND, "退費", 100,
+                toAccountId = "bank", categoryId = "food", refundedTransactionId = "nov"),
+            expense("future", sunday.plusDays(1), 50000)))
+        val report = assertNotNull(FinanceReview.period(model, period, sunday))
+        assertEquals(sunday, report.window.end)
+        assertEquals(LocalDate.of(2026, 10, 27), report.previous?.end)
+        assertEquals(4700L, report.totals.expenseMinor)
+        assertEquals(setOf("dec", "nov", "refund"), report.rows.map { it.id }.toSet())
+        assertEquals(setOf("sep", "oct"), report.priorRows.map { it.id }.toSet())
+        assertEquals("家用", report.categories.first().major)
+        assertEquals(500.toBigInteger(), report.categories.single { it.major == "飲食" }.change)
+        val historical = assertNotNull(FinanceReview.period(model, MonthRange(november), sunday))
+        assertEquals(november.atEndOfMonth(), historical.window.end)
+        assertEquals(800L, historical.totals.expenseMinor)
+        assertEquals(november.atDay(1).minusDays(1), historical.previous?.end)
+        assertEquals(null, FinanceReview.period(model, MonthRange(november.plusMonths(2)), sunday))
+    }
+
+    @Test fun missingPriorActivityAndLowerCalendarBoundDoNotImplyZeroSpending() {
+        val january = java.time.YearMonth.of(1, 1)
+        val model = ledger.copy(transactions = listOf(expense("first", january.atDay(2), 500)))
+        val report = assertNotNull(FinanceReview.period(model, MonthRange(january), sunday))
+        assertNull(report.previous)
+        assertNull(report.categories.single().change)
+        assertEquals(500.toBigInteger(), report.categories.single().amount)
+    }
+
+    @Test fun oneTransferPreviewKeepsTwoBankMovementsAndDoesNotMergeSeparateTransfers() {
+        val date = sunday.plusDays(1)
+        val transfer = Transaction("first", date.toString(), TransactionType.TRANSFER, "調度", 3000,
+            fromAccountId = "bank", toAccountId = "second")
+        val model = ledger.copy(accounts = ledger.accounts + Account("second", "交割", AccountKind.BANK),
+            transactions = listOf(transfer, transfer.copy(id = "another")))
+        val days = CashForecast.days(model, sunday)
+        val preview = FinanceReview.preview(model, days)
+        assertEquals(2, preview.size)
+        assertTrue(preview.all { it.isTransfer && it.amountMinor == 3000L && it.label == "活存 → 交割" })
+        assertEquals(494000.toBigInteger(), days.single { it.date == date && it.accountId == "bank" }.knownBalanceMinor)
+        assertEquals(6000.toBigInteger(), days.single { it.date == date && it.accountId == "second" }.knownBalanceMinor)
+        val oneSide = model.copy(transactions = listOf(transfer.copy(toAccountId = "cash")))
+        val row = FinanceReview.preview(oneSide, CashForecast.days(oneSide, sunday)).single()
+        assertFalse(row.isTransfer)
+        assertEquals(-3000L, row.amountMinor)
+        val reversed = model.copy(accounts = model.accounts.reversed())
+        assertEquals(preview, FinanceReview.preview(reversed, CashForecast.days(reversed, sunday)))
+    }
+
+    @Test fun overdueSalaryDoesNotRaiseTheBaselineOrReserveAndOnlyCountsOnceAfterPosting() {
+        val salary = RecurringRule("salary", "薪資", TransactionType.INCOME, 40000, "bank",
+            startDate = sunday.minusDays(1).toString(), frequency = RecurrenceFrequency.MONTHLY)
+        val todayPay = salary.copy(id = "bonus", title = "獎金", amountMinor = 10000, startDate = sunday.toString())
+        val model = ledger.copy(planning = PlanningData(rules = listOf(salary, todayPay)))
+        fun project(s: LedgerSnapshot) = FinancialAdvisor.cash(s, sunday, 0, 520000, null)
+        val initial = project(model)
+        assertEquals(510000L, initial.projected)
+        assertEquals(-10000L, initial.reserveDifference)
+        assertEquals(550000.toBigInteger(), initial.projectedIfPaid)
+        assertEquals(listOf("salary"), initial.overdueIncome.map { it.rule.id })
+        val posted = project(model.copy(transactions = listOf(Transaction("posted", salary.startDate,
+            TransactionType.INCOME, salary.title, salary.amountMinor, toAccountId = "bank"))))
+        assertEquals(550000L, posted.projected)
+        assertTrue(posted.overdueIncome.isEmpty())
+    }
+
     @Test fun dailyAndWeeklyReportsUseNetExpensesButRankOriginalPurchasesOnly() {
         val rows = listOf(expense("a", sunday, 1300), expense("b", sunday, 500), expense("c", monday, 700),
             expense("d", monday, 1200), expense("future", sunday.plusDays(1), 50_000),

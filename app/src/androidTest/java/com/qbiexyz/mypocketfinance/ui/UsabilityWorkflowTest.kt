@@ -99,7 +99,7 @@ class UsabilityWorkflowTest {
         compose.onNodeWithText("請選擇收款帳戶。").assertExists()
         compose.onNodeWithTag("entry-title").performScrollTo().performTextReplacement("轉出測試")
         compose.onNodeWithText("請選擇收款帳戶。").assertExists()
-        compose.onNodeWithContentDescription("收款帳戶").performScrollTo().performClick()
+        compose.tapAfterScroll(compose.onNodeWithContentDescription("收款帳戶"))
         compose.onNodeWithTag("account-option-cash").performClick()
         compose.onNodeWithTag("transaction-form-error").assertDoesNotExist()
         screenshot("corrected-account")

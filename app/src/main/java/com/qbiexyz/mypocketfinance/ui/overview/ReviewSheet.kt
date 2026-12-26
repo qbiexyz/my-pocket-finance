@@ -1,10 +1,13 @@
 package com.qbiexyz.mypocketfinance.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -45,11 +48,15 @@ internal fun reviewItems(snapshot: LedgerSnapshot, today: LocalDate, days: List<
 internal fun ReviewSheet(items: List<ReviewItem>, close: () -> Unit, open: (ReviewItem) -> Unit) {
     EditorSheet("待核對", close) {
         if (items.isEmpty()) Text("目前沒有待核對項目")
-        items.forEach { item ->
-            OutlinedButton(onClick = { open(item) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("review-${item.kind}-${item.id}")) {
-                Text(item.label, Modifier.weight(1f))
-                Icon(Icons.Default.ChevronRight, null)
+        Column(Modifier.fillMaxWidth().animateContentSize(tween(MOTION_MS)), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items.forEach { item ->
+                key(item.kind, item.id) {
+                    OutlinedButton(onClick = { open(item) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("review-${item.kind}-${item.id}")) {
+                        Text(item.label, Modifier.weight(1f))
+                        Icon(Icons.Default.ChevronRight, null)
+                    }
+                }
             }
         }
     }

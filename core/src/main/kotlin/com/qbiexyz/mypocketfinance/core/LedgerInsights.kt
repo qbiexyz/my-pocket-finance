@@ -3,7 +3,6 @@ package com.qbiexyz.mypocketfinance.core
 import java.math.BigInteger
 import java.time.LocalDate
 import java.time.YearMonth
-import java.util.Locale
 
 data class TransactionFilter(
     val month: String? = null,
@@ -34,12 +33,22 @@ data class MonthComparison(
 data class AssetSummary(val depositsAndCashMinor: Long, val cardDebtMinor: Long, val netMinor: Long)
 
 object LedgerInsights {
+    /** Free-text search accepts both the displayed whole dollars and the exact stored amount. */
+    fun matchesMoney(minor: Long, query: String): Boolean {
+        val needle = query.trim().replace(",", "")
+        if (needle.isEmpty() || needle.any { it !in '0'..'9' && it != '.' && it != '-' }) return false
+        return Ledger.formatAmount(minor).contains(needle) ||
+            TwdDisplay.amount(minor).replace(",", "").contains(needle)
+    }
+
     /** OR within each selected field, AND across fields; transfers match either account endpoint once. */
     fun filter(snapshot: LedgerSnapshot, filter: TransactionFilter): List<Transaction> {
         filter.month?.let(::parseMonth)
         val categories = snapshot.categories.associateBy { it.id }
         val accounts = snapshot.accounts.associateBy { it.id }
         val query = filter.query.trim()
+        val originals = if (query.isEmpty()) emptyMap() else snapshot.transactions
+            .asSequence().filter { it.type == TransactionType.EXPENSE }.associate { it.id to it.title }
         return ordered(snapshot.transactions.filter { tx ->
             val category = categories[tx.categoryId]
             val portions = SplitTransactions.portions(tx)
@@ -52,18 +61,17 @@ object LedgerInsights {
                 (filter.type == null || tx.type == filter.type || filter.type == TransactionType.EXPENSE && tx.type == TransactionType.REFUND) &&
                 (filter.amount?.accepts(tx.amountMinor) != false) && categoryMatches &&
                 (filter.accountIds.isEmpty() || tx.fromAccountId in filter.accountIds || tx.toAccountId in filter.accountIds) &&
-                (query.isBlank() || (listOfNotNull(
-                    tx.title, tx.note, tx.date, category?.major, category?.minor,
+                (query.isBlank() || matchesMoney(tx.amountMinor, query) || listOfNotNull(
+                    tx.title, tx.note, tx.date, category?.major, category?.minor, originals[tx.refundedTransactionId],
                     category?.let { "${it.major} · ${it.minor}" } ?: if (tx.splits.isEmpty()) "未分類" else "拆分支出",
                     accounts[tx.fromAccountId]?.name, accounts[tx.toAccountId]?.name,
-                    typeName(tx.type), Ledger.formatAmount(tx.amountMinor),
-                    String.format(Locale.US, "%,.2f", tx.amountMinor.toBigDecimal().movePointLeft(2))
-                ) + portions.flatMap { part ->
+                    typeName(tx.type)
+                ).any { it.contains(query, ignoreCase = true) } || tx.splits.any { part ->
                     val partCategory = categories[part.categoryId]
-                    listOfNotNull(part.title, partCategory?.major, partCategory?.minor,
-                        partCategory?.let { "${it.major} · ${it.minor}" }, Ledger.formatAmount(part.amountMinor),
-                        String.format(Locale.US, "%,.2f", part.amountMinor.toBigDecimal().movePointLeft(2)))
-                }).any { it.contains(query, ignoreCase = true) })
+                    matchesMoney(part.amountMinor, query) || listOfNotNull(part.title, partCategory?.major,
+                        partCategory?.minor, partCategory?.let { "${it.major} · ${it.minor}" })
+                        .any { it.contains(query, ignoreCase = true) }
+                })
         })
     }
 

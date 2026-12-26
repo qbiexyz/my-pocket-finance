@@ -62,7 +62,16 @@ class DailyEntryReviewTest {
                     }
                 }
             }
-            fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+            fun click(tag: String) {
+                // A chip scrolls its LazyRow horizontally. Bring the row into the sheet vertically first.
+                val row = when (tag) {
+                    "quick-category-test-food" -> "entry-quick-categories"
+                    "quick-account-test-cash" -> "entry-quick-accounts"
+                    else -> null
+                }
+                if (row != null) compose.waitForInputLayout(compose.onNodeWithTag(row).performScrollTo())
+                compose.tapAfterScroll(compose.onNodeWithTag(tag))
+            }
             click("quick-category-test-food")
             compose.onNodeWithTag("entry-title").assertTextContains(name)
             compose.onNodeWithContentDescription("付款帳戶").assertTextContains("玉山信用卡", substring = true)
@@ -77,10 +86,14 @@ class DailyEntryReviewTest {
                 assertNull(finishWrite)
             }
             compose.onNodeWithTag("entry-amount").performTextInput("85")
+            compose.waitForInputLayout(compose.onNodeWithTag("entry-amount"))
             click("quick-category-test-food")
+            compose.onNodeWithTag("entry-title").assertTextContains(name)
             compose.onNodeWithContentDescription("付款帳戶").assertTextContains("玉山信用卡", substring = true)
             click("quick-account-test-cash")
+            compose.onNodeWithContentDescription("付款帳戶").assertTextContains("現金")
             click("remember-title-account")
+            compose.onNodeWithTag("remember-title-account").assertIsSelected()
             compose.onNodeWithTag("save-and-continue").performClick()
             compose.runOnIdle {
                 // The callback must be inert until the transaction write is confirmed.
@@ -125,6 +138,44 @@ class DailyEntryReviewTest {
         } finally {
             rules.rememberAccount(name, null)
             rules.rememberCategory(name, null)
+        }
+    }
+
+    @Test fun onlyReturningToTheSameDraftRestoresPendingTitleRules() {
+        val lunch = Favorite("lunch", "測試規則午餐", amountMinor = 12_000L,
+            fromAccountId = "test-card", categoryId = "test-food")
+        val saved = mutableListOf<Transaction>()
+        compose.setContent {
+            PocketFinanceTheme {
+                TransactionEditor(base.copy(favorites = listOf(lunch)), null, null, false, false, false,
+                    null, {}, { tx, _ -> saved += tx }, {}, {},
+                    onCommitEntry = { _, _, _, _ -> error("The template inherited another title's rules") })
+            }
+        }
+        fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+        compose.onNodeWithTag("entry-title").performScrollTo().performTextInput("測試規則早餐")
+        compose.onNodeWithTag("entry-summary-category").performClick()
+        compose.onNodeWithTag("picker-minor-test-food").performClick()
+        click("remember-title-category")
+        click("remember-title-account")
+        compose.onNodeWithTag("remember-title-category").assertIsSelected()
+        compose.onNodeWithTag("remember-title-account").assertIsSelected()
+        click("entry-type-INCOME")
+        click("entry-type-EXPENSE")
+        compose.onNodeWithTag("remember-title-category").assertIsSelected()
+        compose.onNodeWithTag("remember-title-account").assertIsSelected()
+        click("entry-type-INCOME")
+        compose.onNodeWithTag("entry-apply-favorite").performClick()
+        compose.onNodeWithTag("favorite-option-lunch").performClick()
+        compose.onNodeWithTag("confirm-apply-favorite").performClick()
+        compose.onNodeWithTag("remember-title-category").assertIsNotSelected()
+        compose.onNodeWithTag("remember-title-account").assertIsNotSelected()
+        compose.onNodeWithTag("save-transaction").performClick()
+        compose.runOnIdle {
+            val tx = saved.single()
+            assertEquals(lunch.title, tx.title)
+            assertEquals(lunch.fromAccountId, tx.fromAccountId)
+            assertEquals(lunch.categoryId, tx.categoryId)
         }
     }
 
@@ -200,6 +251,70 @@ class DailyEntryReviewTest {
         assertEquals("test-other", defaults.expense(base))
         assertEquals("test-cash", defaults.expense(cashOnly))
         assertEquals("test-other", defaults.expense(base))
+    }
+
+    @Test fun nameSearchPreviewsTheActualManualOverrideAndNeverAppliesAnUnselectedRule() {
+        val name = "測試品項12"
+        val rules = EntryTitleRules(InstrumentationRegistry.getInstrumentation().targetContext)
+        val saved = mutableListOf<Transaction>()
+        rules.rememberAccount(name, "test-card")
+        rules.rememberCategory(name, "test-food")
+        try {
+            compose.setContent { PocketFinanceTheme {
+                TransactionEditor(base, null, null, false, false, false, null, {},
+                    { tx, _ -> saved += tx }, {}, {})
+            } }
+            compose.onNodeWithTag("entry-amount").performTextReplacement("85")
+            compose.onNodeWithTag("entry-summary-account").performClick()
+            compose.onNodeWithTag("account-option-test-bank").performClick()
+            compose.onNodeWithTag("entry-all-names").performScrollTo().performClick()
+            compose.onNodeWithTag("entry-name-search").performTextReplacement("項12")
+            compose.onNodeWithTag("entry-name-測試品項1").assertDoesNotExist()
+            compose.onNodeWithTag("entry-name-$name").assertTextContains("保留 測試銀行", substring = true)
+                .assertTextContains("測試餐點", substring = true).performClick()
+            compose.onNodeWithTag("entry-amount").assertTextContains("85")
+            compose.onNodeWithTag("entry-summary-account").assertTextContains("測試銀行")
+            compose.onNodeWithTag("entry-summary-category").assertTextContains("測試餐點")
+            assertTrue(saved.isEmpty())
+            compose.onNodeWithTag("save-transaction").performClick()
+            compose.runOnIdle {
+                assertEquals("test-bank", saved.single().fromAccountId)
+                assertEquals("test-card", rules.account(name, base.accounts))
+            }
+        } finally {
+            rules.rememberCategory(name, null)
+            rules.rememberAccount(name, null)
+        }
+    }
+
+    @Test fun typeRoundTripRestoresForeignAccountPriceDateAndConfirmation() {
+        val month = YearMonth.from(date).plusMonths(1).toString()
+        val charge = ForeignCardCharge("JPY", 100_000, 200, "0.23", date.toString(), true, month)
+        val original = manual.copy(fromAccountId = "test-other", foreignCard = charge)
+        val saved = mutableListOf<Transaction>()
+        compose.setContent { PocketFinanceTheme {
+            TransactionEditor(base.copy(transactions = listOf(original)), original, null, false,
+                false, false, null, {}, { tx, _ -> saved += tx }, {}, {})
+        } }
+        fun choose(type: String) = compose.onNodeWithTag("entry-type-$type").performScrollTo().performClick()
+        choose("INCOME")
+        compose.onNodeWithTag("foreign-draft-retained").assertExists()
+        compose.onNodeWithTag("entry-amount").assertTextContains("").performTextReplacement("75")
+        choose("EXPENSE")
+        compose.onNodeWithTag("entry-amount").assertTextContains("120")
+        compose.onNodeWithTag("foreign-card-more").assertExists()
+        choose("INCOME")
+        compose.onNodeWithTag("entry-amount").assertTextContains("75")
+        choose("EXPENSE")
+        compose.onNodeWithTag("save-transaction").performClick()
+        compose.runOnIdle {
+            val tx = saved.single()
+            assertEquals(original.id, tx.id)
+            assertEquals(charge, tx.foreignCard)
+            assertEquals("test-other", tx.fromAccountId)
+            assertEquals("test-food", tx.categoryId)
+            assertEquals(12_000L, tx.amountMinor)
+        }
     }
 
     @Test fun allNamesAndPinnedPickersEditOneDraftAndNeverAutoSave() {

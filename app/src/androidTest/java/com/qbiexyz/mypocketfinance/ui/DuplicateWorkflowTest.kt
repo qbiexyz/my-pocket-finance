@@ -118,6 +118,44 @@ class DuplicateWorkflowTest {
         }
     }
 
+    @Test fun editingPreviousEntryPreservesTheUnsubmittedDraftAndDoesNotDuplicateIt() {
+        compose.onNodeWithTag("entry-fab").performClick()
+        fun enter(name: String, amount: String) {
+            compose.onNodeWithTag("entry-amount").performTextReplacement(amount)
+            compose.onNodeWithTag("entry-title").performScrollTo().performTextInput(name)
+            compose.onNodeWithTag("entry-title").performImeAction()
+            waitForKeyboardToClose()
+            compose.onNodeWithTag("quick-category-meal").performScrollTo().performClick()
+        }
+        enter("前筆早餐", "60")
+        compose.onNodeWithTag("save-and-continue").performClick()
+        compose.waitUntil(15_000) {
+            ledger().transactions.size == 6 && compose.onAllNodesWithTag("edit-previous-entry").fetchSemanticsNodes().isNotEmpty()
+        }
+        enter("後筆午餐", "95")
+        compose.onNodeWithTag("entry-summary-account").performClick()
+        compose.onNodeWithTag("account-option-cash").performScrollTo().performClick()
+        compose.onNodeWithTag("edit-previous-entry").performClick()
+        compose.onNodeWithTag("previous-entry-amount").assertTextContains("60").performTextReplacement("65")
+        scenario!!.recreate()
+        compose.onNodeWithTag("previous-entry-amount").assertTextContains("65")
+        compose.onNodeWithTag("save-previous-entry").performClick()
+        compose.waitUntil(15_000) {
+            ledger().transactions.any { it.title == "前筆早餐" && it.amountMinor == 6500L } &&
+                compose.onAllNodesWithTag("save-previous-entry").fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(6, ledger().transactions.size)
+        compose.onNodeWithTag("entry-title").performScrollTo().assertTextContains("後筆午餐")
+        compose.onNodeWithTag("entry-amount").performScrollTo().assertTextContains("95")
+        compose.onNodeWithTag("entry-summary-account").assertTextContains("現金")
+        compose.onNodeWithTag("entry-summary-category").assertTextContains("餐飲")
+        save(7)
+        val lunch = ledger().transactions.single { it.title == "後筆午餐" }
+        assertEquals(9500L, lunch.amountMinor)
+        assertEquals("cash", lunch.fromAccountId)
+        assertEquals("meal", lunch.categoryId)
+    }
+
     @Test fun saveAndContinueOpensEmptyDraftAndEditTargetsTheSecondSave() {
         compose.onNodeWithTag("entry-fab").performClick()
         fun fill(title: String, amount: String) {

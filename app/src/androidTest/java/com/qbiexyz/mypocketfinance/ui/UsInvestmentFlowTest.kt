@@ -7,11 +7,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.espresso.Espresso
+import androidx.test.platform.app.InstrumentationRegistry
 import com.qbiexyz.mypocketfinance.core.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 class UsInvestmentFlowTest {
     @get:Rule val compose = createComposeRule()
@@ -178,6 +180,108 @@ class UsInvestmentFlowTest {
         assertEquals(pending.id, settled.id)
         assertEquals(646_000L, settled.us!!.settledTwdMinor)
         assertEquals(354_000L, Ledger.balancesAsOf(ledger, LocalDate.parse(settled.cashDate)).getValue(esun.id))
+    }
+
+    @Test fun pendingCashSummarySeparatesReceiptsAndPaymentsWithoutExposingHiddenAmounts() {
+        val day = today().minusDays(5)
+        val buy = InvestmentEvent("buy", day.toString(), InvestmentKind.BUY, "AAPL", shares = 2,
+            priceMinor = 10_000, bankAccountId = esun.id, settlementDate = day.plusDays(2).toString(),
+            us = UsTradeDetails())
+        val sell = buy.copy(id = "sell", kind = InvestmentKind.SELL, shares = 1, date = day.plusDays(1).toString())
+        val source = ledger.copy(investments = listOf(buy, sell))
+        compose.setContent {
+            PocketFinanceTheme {
+                CompositionLocalProvider(LocalAmountsHidden provides hidden) {
+                    UsSettlementSheet(source, esun.id, today(), false, null, {}) {}
+                }
+            }
+        }
+        field("us-settlement-amount-buy", "6400")
+        field("us-settlement-amount-sell", "3200")
+        compose.onNodeWithTag("us-settlement-totals").assertTextEquals("實扣 NT$ 6,400 · 實收 NT$ 3,200")
+        compose.runOnIdle { hidden = true }
+        compose.onNodeWithTag("us-settlement-totals").assertTextEquals("本次收付 ••••")
+    }
+
+    @Test fun changingTradeDateRequiresVisibleCashReviewButChangingOnlyCashDateDoesNot() {
+        val day = LocalDate.of(2025, 6, 11)
+        val first = InvestmentEvent("dated", day.toString(), InvestmentKind.BUY, "AAPL", shares = 1,
+            priceMinor = 10_000, bankAccountId = esun.id, settlementDate = "2025-06-12",
+            us = UsTradeDetails(settledTwdMinor = 320_000))
+        ledger = ledger.copy(investments = listOf(first))
+        show()
+        button("holding-AAPL")
+        button("investment-event-dated")
+        fun pick(tag: String, date: LocalDate) {
+            button(tag)
+            val locale = InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration.locales[0]
+            val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMMMEEEEd")
+            val spoken = date.format(DateTimeFormatter.ofPattern(pattern, locale))
+            val cell = hasText(date.dayOfMonth.toString()).or(hasText(spoken, substring = true))
+                .or(hasContentDescription(spoken, substring = true)).and(hasClickAction())
+            compose.onNode(cell).performClick()
+            compose.onNodeWithText("確認").performClick()
+            compose.onNodeWithTag(tag).assertTextContains(date.toString(), substring = true)
+        }
+        pick("investment-effective-date", day.plusDays(2))
+        compose.onNodeWithTag("investment-us-stale").assertDoesNotExist()
+        save()
+        val corrected = first.copy(settlementDate = "2025-06-13")
+        assertEquals(corrected, ledger.investments.single())
+        button("investment-event-dated")
+        pick("investment-date", day.minusDays(1))
+        compose.onNodeWithTag("investment-us-stale").assertExists()
+        compose.runOnIdle { hidden = true }
+        fun review() {
+            compose.onNodeWithTag("investment-save").performClick()
+            compose.onNodeWithText("成交日 2025-06-10").assertExists()
+            compose.onNodeWithText("收付日 2025-06-13").assertExists()
+            compose.onNodeWithText("實扣 NT$ ••••").assertExists()
+            compose.onNodeWithTag("investment-us-confirm-amount").assertDoesNotExist()
+            compose.onNodeWithTag("investment-us-reveal-amount").performClick()
+            compose.onNodeWithText("實扣 NT$ 3200").assertExists()
+            assertEquals(corrected, ledger.investments.single())
+        }
+        review()
+        compose.onNodeWithText("返回修改").performClick()
+        review()
+        compose.onNodeWithTag("investment-us-confirm-amount").performClick()
+        compose.waitUntil(7_000) { compose.onAllNodesWithTag("investment-save").fetchSemanticsNodes().isEmpty() }
+        assertEquals(corrected.copy(date = "2025-06-10"), ledger.investments.single())
+        assertTrue(hidden)
+    }
+
+    @Test fun changedExecutionDoesNotSilentlyReusePreviouslyConfirmedTwd() {
+        val day = today().minusDays(7)
+        val first = InvestmentEvent("verified", day.toString(), InvestmentKind.BUY, "AAPL", shares = 1,
+            priceMinor = 10_000, bankAccountId = esun.id, settlementDate = day.plusDays(2).toString(),
+            us = UsTradeDetails(settledTwdMinor = 320_000))
+        ledger = ledger.copy(investments = listOf(first))
+        show()
+        button("holding-AAPL")
+        button("investment-event-verified")
+        field("investment-price", "100.00")
+        compose.onNodeWithTag("investment-us-stale").assertDoesNotExist()
+        field("investment-shares", "10")
+        compose.onNodeWithTag("investment-us-stale").assertExists()
+        compose.onNodeWithTag("investment-us-twd").assertTextContains("3200")
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithTag("investment-save").performClick()
+        compose.onNodeWithTag("investment-us-confirm-amount").assertExists()
+        assertEquals(first, ledger.investments.single())
+        compose.onNodeWithText("返回修改").performClick()
+        field("investment-us-twd", "32000")
+        compose.onNodeWithTag("investment-us-stale").assertDoesNotExist()
+        save()
+        assertEquals(3_200_000L, ledger.investments.single().us!!.settledTwdMinor)
+        button("investment-event-verified")
+        field("investment-price", "100.01")
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithTag("investment-save").performClick()
+        compose.onNodeWithTag("investment-us-confirm-amount").performClick()
+        compose.waitUntil(7_000) { compose.onAllNodesWithTag("investment-save").fetchSemanticsNodes().isEmpty() }
+        assertEquals(10_001L, ledger.investments.single().priceMinor)
+        assertEquals(3_200_000L, ledger.investments.single().us!!.settledTwdMinor)
     }
 
     @Test fun quoteShowsTwdAndUsdResultsAndSellUsesActualTaiwanDollars() {

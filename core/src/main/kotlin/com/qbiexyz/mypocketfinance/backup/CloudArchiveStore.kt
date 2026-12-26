@@ -51,11 +51,14 @@ class CloudArchiveStore(private val drive: CloudDrive, private val receipts: Rec
 
     private fun find(name: String): CloudFile? {
         val matches = drive.list().filter { it.name.equals(name, ignoreCase = true) }
-        if (matches.size > 1 || matches.firstOrNull()?.name?.let { it != name } == true) conflict()
+        if (matches.size > 1 || matches.firstOrNull()?.name?.let { it != name } == true) conflict(name)
         return matches.firstOrNull()
     }
 
-    private fun conflict(): Nothing = throw CloudException("同名檔案不屬於這次備份或已變更，請先移走原檔或更換資料夾")
+    private fun conflict(name: String): Nothing {
+        val label = if (name == WORKBOOK || date(name) != null) "「$name」" else "同名暫存檔"
+        throw CloudException("無法確認 $label 的來源或版本，已保留原檔。請先將原檔改名，或改用空資料夾")
+    }
 
     private fun owns(file: CloudFile) = file.revision.isNotBlank() &&
         receipts.get("file:" + file.name) == file.version()
@@ -89,7 +92,7 @@ class CloudArchiveStore(private val drive: CloudDrive, private val receipts: Rec
         }
         fun promote(stage: CloudFile, pending: Pending, old: CloudFile?, recovering: Boolean = false) {
             verify(stage, pending) { if (recovering) abandon() }
-            if (old != null && !owns(old)) conflict()
+            if (old != null && !owns(old)) conflict(pending.destination)
             val file = drive.rename(stage, pending.destination, old)
             complete(file, pending)
         }
@@ -115,7 +118,7 @@ class CloudArchiveStore(private val drive: CloudDrive, private val receipts: Rec
             receipts.put(key, null)
         }
         val current = find(destination)
-        if (current != null && !owns(current)) conflict()
+        if (current != null && !owns(current)) conflict(destination)
         val data = payload()
         try {
             require(data.size in 1..limit(destination)) { "備份超過檔案大小限制" }

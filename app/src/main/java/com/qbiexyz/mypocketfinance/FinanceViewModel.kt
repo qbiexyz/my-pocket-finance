@@ -36,7 +36,10 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
     private val _appUpdate = MutableStateFlow(AppUpdateUiState(updater.currentVersion))
     val appUpdate = _appUpdate.asStateFlow()
     private var updateFile: File? = null
-    val snapshot = repository.snapshots.stateIn(viewModelScope, SharingStarted.Eagerly, LedgerSnapshot())
+    // A restored editor must not see an empty placeholder as a deletion.
+    val loadedSnapshot: StateFlow<LedgerSnapshot?> =
+        repository.snapshots.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val snapshot = loadedSnapshot.filterNotNull().stateIn(viewModelScope, SharingStarted.Eagerly, LedgerSnapshot())
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
     private val _busy = MutableStateFlow(false)
@@ -210,8 +213,17 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
             }
         }
     }
-    fun saveTransaction(tx: Transaction, favorite: Favorite? = null, afterSave: (() -> Unit)? = null) = action {
+    fun saveTransaction(tx: Transaction, favorite: Favorite? = null, afterSave: (() -> Unit)? = null,
+                        expectedOriginal: Transaction? = null, insertOnly: Boolean = false) = action {
         repository.mutate { old ->
+            if (insertOnly) require(old.transactions.none { it.id == tx.id }) {
+                "這筆交易已儲存，請關閉表單後到交易頁核對。"
+            }
+            if (expectedOriginal != null) {
+                require(tx.id == expectedOriginal.id && old.transactions.any { it == expectedOriginal }) {
+                    "上一筆已變更或刪除，請返回後重新確認。"
+                }
+            }
             old.copy(transactions = old.transactions.filterNot { it.id == tx.id } + tx,
                 favorites = if (favorite != null) old.favorites + favorite else old.favorites)
         }
@@ -419,7 +431,8 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
         backup.finishLogin(callback)
         _backupFiles.value = emptyList()
         _backupDetails.value = emptyMap()
-        "pCloud 已連線，請先確認備份位置"
+        if (backup.dailyEnabled()) "pCloud 已重新連線，每日檢查維持啟用"
+        else "pCloud 已連線，請確認備份位置並視需要開啟每日檢查"
     }
     fun disconnectPCloud() = cloudAction("正在解除連線") {
         backup.disconnect()

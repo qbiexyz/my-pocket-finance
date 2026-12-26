@@ -14,7 +14,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private data class ReconciliationBaseline(val fingerprint: String, val balance: Long)
+private data class ReconciliationBaseline(val fingerprint: String, val balance: Long) : java.io.Serializable
 private data class PendingReconciliation(val baseline: ReconciliationBaseline, val actual: Long, val previousIds: Set<String>)
 
 @Composable
@@ -29,12 +29,12 @@ internal fun ReconciliationSheet(
     }
     // Keep the compared ledger frozen while the user checks their bank or wallet.
     // Refresh is explicit: a new snapshot must never silently change the comparison target.
-    var baseline by remember(accountId) { mutableStateOf(current.getOrNull()) }
+    var baseline by rememberSaveable(accountId) { mutableStateOf(current.getOrNull()) }
     var actual by rememberSaveable(accountId) { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<PendingReconciliation?>(null) }
     val actualMinor = runCatching { Ledger.parseAmount(actual) }.getOrNull()
-    val stale = baseline != null && current.getOrNull()?.fingerprint != baseline?.fingerprint
+    val stale = baseline != null && current.getOrNull() != baseline
     val records = remember(snapshot.planning.reconciliations, accountId) {
         snapshot.planning.reconciliations.filter { it.accountId == accountId }.sortedByDescending { Instant.parse(it.checkedAt) }.take(10)
     }
@@ -84,7 +84,9 @@ internal fun ReconciliationSheet(
             runCatching {
                 val frozen = requireNotNull(baseline) { "無法取得核對基準。" }
                 val value = Ledger.parseAmount(actual)
-                require(Planning.fingerprint(snapshot, accountId) == frozen.fingerprint) { "帳本已變更，請更新核對基準。" }
+                require(current.getOrNull() == frozen && Planning.fingerprint(snapshot, accountId) == frozen.fingerprint) {
+                    "帳本已變更，請更新核對基準。"
+                }
                 error = null
                 pending = PendingReconciliation(frozen, value, snapshot.planning.reconciliations.map { it.id }.toSet())
                 onSave(accountId, value, frozen.fingerprint)

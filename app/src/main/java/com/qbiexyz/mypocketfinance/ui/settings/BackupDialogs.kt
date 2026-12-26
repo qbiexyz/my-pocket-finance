@@ -35,6 +35,8 @@ internal fun PCloudConnectionDialog(
     val invalidFolder = folder == "." || folder == ".." || folder.length > 128 ||
         folder.any { it == '/' || it == '\\' || it.isISOControl() }
     val invalidClient = custom && !publicClientId.matches(client)
+    val switching = !previousId.isNullOrBlank() &&
+        (previousId != client.ifBlank { BuildConfig.PCLOUD_CLIENT_ID } || previousFolder.orEmpty() != folder)
     EditorSheet("連線 pCloud", onDismiss, footer = {
         Button(
             onClick = { onConnect(client, folder) },
@@ -42,7 +44,9 @@ internal fun PCloudConnectionDialog(
             modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 48.dp).testTag("oauth-authorize")
         ) { Text("前往瀏覽器授權") }
     }) {
-        Text("請在 pCloud 網頁登入，確認帳號與授權範圍。連線後可先讀取舊帳本，每日備份需另行啟用。")
+        Text("請在 pCloud 網頁確認帳號與授權範圍。連線後可以先預覽雲端帳本。")
+        if (switching) Text("切換應用程式或資料夾不會搬移舊檔。連線後請確認位置，再開啟每日檢查。",
+            color = Caution, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("oauth-switch-warning"))
         if (publicClientConfigured) {
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("oauth-custom")
                 .toggleable(custom, role = Role.Switch, onValueChange = { custom = it; consent = false }),

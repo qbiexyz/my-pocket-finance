@@ -79,13 +79,17 @@ object AiLedger {
     /** Financial data sent for interpretation is already calculated, complete and bounded. */
     fun summary(snapshot: LedgerSnapshot, period: MonthRange, today: LocalDate): JsonObject = exact {
         validatePeriod(period.start, period.end)
-        val monthSummary = OverviewReports.summary(snapshot, period)
-        val rows = snapshot.transactions.filter { period.contains(it.date) }
+        val window = requireNotNull(period.postedWindow(today)) { "所選期間尚未開始，請選擇已入帳的日期。" }
+        val rows = window.rows(snapshot)
+        // Refunds and confirmed recurring items can reference transactions outside this window.
+        // Validate the complete ledger, then aggregate only the selected rows.
+        Ledger.validate(snapshot).firstOrNull()?.let { throw IllegalArgumentException(it) }
+        val monthSummary = LedgerInsights.totals(rows)
         bounded(buildJsonObject {
             put("currency", "TWD")
             putJsonObject("period") {
-                put("startMonth", period.start.toString()); put("endMonth", period.end.toString())
-                put("startDate", period.start.atDay(1).toString()); put("endDate", period.end.atEndOfMonth().toString())
+                put("startMonth", period.start.toString()); put("endMonth", YearMonth.from(window.end).toString())
+                put("startDate", window.start.toString()); put("endDate", window.end.toString())
             }
             put("transactionCount", rows.size)
             putJsonObject("totals") {
@@ -94,7 +98,7 @@ object AiLedger {
                 put("balance", money(Math.subtractExact(monthSummary.incomeMinor, monthSummary.expenseMinor)))
             }
             put("categories", categorySummary(snapshot, rows))
-            put("comparison", comparison(snapshot, period, today))
+            put("comparison", comparison(snapshot, MonthRange(period.start, YearMonth.from(window.end)), today))
             put("rules", "金額皆為新台幣元；支出含信用卡刷卡，退款沖減退款當期支出；轉帳與繳卡費不計收入或支出。分類為原始支出、退款及淨支出；筆數包括所選期間全部有效交易。只依提供數據解讀，不推測未提供的消費原因。")
         })
     }

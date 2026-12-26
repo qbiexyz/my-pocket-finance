@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -50,7 +51,8 @@ internal fun TransactionEditor(
     onSaveAndContinue: ((Transaction, Boolean) -> Unit)? = null,
     onCreateCategory: ((Category) -> Unit)? = null, onCreateAccount: ((Account) -> Unit)? = null,
     lastEntryMessage: String? = null,
-    onCommitEntry: ((Transaction, Boolean, Boolean, () -> Unit) -> Unit)? = null
+    onCommitEntry: ((Transaction, Boolean, Boolean, () -> Unit) -> Unit)? = null,
+    onEditPrevious: (() -> Unit)? = null, nestedEdit: Boolean = false
 ) {
     // Reuse the editor for a template, but never reuse the transaction's ID, date or metadata.
     val history = seed?.takeIf { favoriteOnly && canSaveTemplate(it) }
@@ -144,9 +146,20 @@ internal fun TransactionEditor(
         type == TransactionType.EXPENSE && !splitMode && ruleKey.isNotBlank()
     val canSetAccount = canSetRule && shortcuts && foreign == null
     // A selection belongs to the current target only. Never transfer it to a changed title or ID.
-    var categoryChange by rememberSaveable(ruleKey, categoryId, canSetRule) { mutableStateOf<Boolean?>(null) }
-    var accountChange by rememberSaveable(ruleKey, fromId, canSetAccount) { mutableStateOf<Boolean?>(null) }
-    val dirty = seed != null || categoryChange != null || accountChange != null ||
+    var drafts by rememberSaveable { mutableStateOf<Map<TransactionType, TypeDraft>>(emptyMap()) }
+    var pendingCategory by rememberSaveable { mutableStateOf<PendingTitleRule?>(null) }
+    var pendingAccount by rememberSaveable { mutableStateOf<PendingTitleRule?>(null) }
+    val categoryChange = pendingCategory?.choiceFor(ruleKey, categoryId)?.takeIf { canSetRule }
+    val accountChange = pendingAccount?.choiceFor(ruleKey, fromId)?.takeIf { canSetAccount }
+    // Only expense drafts have title rules. Keep those choices while another form is visible.
+    if (type == TransactionType.EXPENSE) {
+        if (pendingCategory != null && categoryChange == null) SideEffect { pendingCategory = null }
+        if (pendingAccount != null && accountChange == null) SideEffect { pendingAccount = null }
+    }
+    val dirty = seed != null || drafts.values.any { draft ->
+        draft.form.amount.isNotBlank() || draft.form.title.isNotBlank() || draft.form.note.isNotBlank() ||
+            draft.form.foreign != null || draft.form.category != null || draft.form.accountChosen
+    } || categoryChange != null || accountChange != null ||
         remember(initialValues) { initialValues.normalized() } !=
         remember(currentValues) { currentValues.normalized() } || foreign != initial?.foreignCard
     val rateStore = remember(appContext) { ReferenceFxStore(appContext) }
@@ -175,14 +188,29 @@ internal fun TransactionEditor(
         accountChosen = true
         fromId = id
     }
+    fun defaultsFor(value: String): EntryDefaults? {
+        if (!shortcuts || initial != null || favorite != null) return null
+        return resolveEntryDefaults(
+            EntryDefaults(categoryId, categoryFromName, fromId), rememberedCategory(value),
+            accountForName(value, expenseDefault?.id),
+            keepAccount = accountChosen || requireAccountChoice || foreign != null
+        )
+    }
+    fun previewName(value: String): String {
+        val next = defaultsFor(value) ?: return "只填入名稱"
+        val category = availableCategories.find { it.id == next.category }
+        val account = fromOptions.find { it.id == next.account }
+        val categoryText = category?.let {
+            (if (!next.categoryFromName) "保留 " else "") + categoryName(it)
+        } ?: "待選分類"
+        val accountText = account?.let {
+            (if (accountChosen || requireAccountChoice || foreign != null) "保留 " else "") + it.name
+        } ?: "待選帳戶"
+        return "$categoryText · $accountText"
+    }
     fun updateTitle(value: String) {
         title = value
-        if (type == TransactionType.EXPENSE && !splitMode && !favoriteOnly && initial == null && favorite == null) {
-            val resolved = resolveEntryDefaults(
-                EntryDefaults(categoryId, categoryFromName, fromId), rememberedCategory(value),
-                accountForName(value, expenseDefault?.id),
-                keepAccount = accountChosen || requireAccountChoice || foreign != null || accountShortcut != null
-            )
+        defaultsFor(value)?.let { resolved ->
             categoryId = resolved.category
             categoryFromName = resolved.categoryFromName
             fromId = resolved.account
@@ -212,8 +240,7 @@ internal fun TransactionEditor(
     var aiDefaults by rememberSaveable { mutableStateOf("") }
     fun expenseForm() = ExpenseForm(amount, title, date, fromId, categoryId, note, noteExpanded, splitMode,
         splitDrafts, makeFavorite, requireAccountChoice, categoryFromName, foreign, requestRate, accountChosen, amountEntered)
-    fun undoFill() {
-        val previous = undoBefore ?: return
+    fun restoreForm(previous: ExpenseForm) {
         amount = previous.amount; title = previous.title; date = previous.date; fromId = previous.from
         categoryId = previous.category; categoryFromName = previous.categoryFromName; note = previous.note
         noteExpanded = previous.expandedNote; splitMode = previous.split; splitDrafts = previous.parts
@@ -221,7 +248,37 @@ internal fun TransactionEditor(
         foreign = previous.foreign; requestRate = previous.requestRate
         accountChosen = previous.accountChosen
         amountEntered = previous.amountEntered
+    }
+    fun undoFill() {
+        restoreForm(undoBefore ?: return)
         undoBefore = null; undoAfter = null; aiDefaults = ""
+    }
+    fun selectType(option: TransactionType) {
+        if (type == option || splitMode) return
+        val old = TypeDraft(expenseForm(), toId)
+        val previous = drafts[option]
+        drafts = (drafts - option) + (type to old)
+        if (previous != null) {
+            restoreForm(previous.form)
+            toId = previous.destination
+        } else {
+            // The first switch keeps a plain amount, but never reuses a card estimate as income.
+            if (foreign != null) { amount = ""; amountEntered = false }
+            foreign = null; requestRate = false; categoryFromName = false; accountChosen = false
+            requireAccountChoice = false; fromId = null; toId = null; categoryId = null
+            makeFavorite = false
+        }
+        type = option
+        error = null; errorField = null; errorPartId = null
+    }
+    fun replaceTypeDraft(target: TransactionType) {
+        // Only switching back to the original draft should restore its pending title rules.
+        drafts = drafts - target
+        if (target == TransactionType.EXPENSE || type == TransactionType.EXPENSE) {
+            pendingCategory = null
+            pendingAccount = null
+        }
+        type = target
     }
     LaunchedEffect(requestRate, foreign?.currency, foreign?.originalMinor, date) {
         val charge = foreign ?: return@LaunchedEffect
@@ -274,7 +331,7 @@ internal fun TransactionEditor(
         requireAccountChoice = true
         categoryFromName = false
         undoAfter = null; undoBefore = null
-        type = item.type
+        replaceTypeDraft(item.type)
         title = item.title
         note = item.note
         noteExpanded = item.note.isNotBlank()
@@ -304,7 +361,7 @@ internal fun TransactionEditor(
         undoBefore = expenseForm()
         // Leave unresolved or newly archived accounts blank; never silently substitute a default.
         requireAccountChoice = true
-        type = TransactionType.EXPENSE
+        replaceTypeDraft(TransactionType.EXPENSE)
         amount = draft.amountMinor?.let(Ledger::inputAmount).orEmpty()
         amountEntered = false
         foreign = null; requestRate = false
@@ -390,10 +447,10 @@ internal fun TransactionEditor(
     }
 
     EditorSheet(
-        if (favoriteOnly) { if (favorite == null) "新增常用項目" else "編輯常用項目" } else if (seed != null) "複製一筆" else if (accountShortcut != null) typeLabel(type) else if (original == null) "記一筆" else "編輯交易",
+        if (nestedEdit) "修改上一筆" else if (favoriteOnly) { if (favorite == null) "新增常用項目" else "編輯常用項目" } else if (seed != null) "複製一筆" else if (accountShortcut != null) typeLabel(type) else if (original == null) "記一筆" else "編輯交易",
         requestClose, closeEnabled = !busy,
         actions = {
-            if (!favoriteOnly && original == null) {
+            if (!nestedEdit && !favoriteOnly && original == null) {
                 val dismissInput = inputDismissAction()
                 IconButton(onClick = { dismissInput(); initialFocusHandled = true; favoritesOpen = true },
                     enabled = !busy, modifier = Modifier.testTag("entry-apply-favorite")) {
@@ -444,8 +501,9 @@ internal fun TransactionEditor(
                     }
                     if (errorField == null) FieldErrorText(error, "transaction-form-error")
                     feedback?.let { Text(it, color = Coral, style = MaterialTheme.typography.bodySmall) }
-                    PreviousEntryFeedback(lastEntryMessage.takeIf { error == null && feedback == null })
-                    EntryActions(busy, favoriteOnly, quickEntry && onSaveAndContinue != null) { again ->
+                    PreviousEntryFeedback(lastEntryMessage.takeIf { error == null && feedback == null }, !busy,
+                        onEditPrevious?.let { edit -> { dismissInput(); edit() } })
+                    EntryActions(busy, favoriteOnly, quickEntry && onSaveAndContinue != null, nestedEdit) { again ->
                         if (!again) dismissInput()
                         save(continueEntry = again)
                     }
@@ -462,23 +520,23 @@ internal fun TransactionEditor(
             if (autoKeyboard && !aiOpen && !favoriteOnly && initial == null && !busy && windowFocused &&
                 lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !initialFocusHandled) {
                 withFrameNanos { }
+                if (initialFocusHandled || !windowFocused) return@LaunchedEffect
                 focus.requestFocus()
                 withFrameNanos { }
+                if (initialFocusHandled || !windowFocused) return@LaunchedEffect
                 keyboard?.show()
                 initialFocusHandled = true
             }
         }
-        EntryTypeSelector(type, busy, splitMode) { option ->
-            if (type != option) {
-                if (foreign != null) amountEntered = false
-                foreign = null; requestRate = false; categoryFromName = false; accountChosen = false
-                requireAccountChoice = false; type = option; fromId = null; toId = null; categoryId = null
-                error = null; errorField = null
-            }
+        EntryTypeSelector(type, busy, splitMode, ::selectType)
+        if (type != TransactionType.EXPENSE && drafts[TransactionType.EXPENSE]?.form?.foreign != null) {
+            Text("切回支出可繼續外幣刷卡草稿。儲存只會保留目前這一筆。", color = Caution,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("foreign-draft-retained"))
         }
         OutlinedTextField(
             amount, { requestRate = false; amount = it; amountEntered = true },
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).bringIntoViewRequester(anchors[0]).testTag("entry-amount"),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).bringIntoViewRequester(anchors[0])
+                .testTag(if (nestedEdit) "previous-entry-amount" else "entry-amount"),
             label = { Text(if (favoriteOnly) "金額（可留空）" else if (foreign != null) "含費台幣總額" else "金額") },
             prefix = { Text("NT$ ") },
             trailingIcon = {
@@ -498,7 +556,11 @@ internal fun TransactionEditor(
                 label = { Text("沿用原金額 NT$ ${format(history.amountMinor)}") },
                 modifier = Modifier.testTag("template-original-amount"))
         }
-        QuickNamesRow(snapshot.quickNames, title, !busy) { name -> updateTitle(name); dismissInput() }
+        QuickNamesRow(snapshot.quickNames, title, !busy, ::previewName) { name ->
+            initialFocusHandled = true
+            updateTitle(name)
+            dismissInput()
+        }
         val quickExpense = remember(title, amount, type, splitMode, favoriteOnly, initial, favorite) {
             if (type == TransactionType.EXPENSE && amount.isBlank() && !splitMode && !favoriteOnly && initial == null && favorite == null)
                 QuickExpense.parse(title) else null
@@ -506,6 +568,7 @@ internal fun TransactionEditor(
         val foreignInput = if (type == TransactionType.EXPENSE && amount.isBlank() && !favoriteOnly && initial == null &&
             !splitMode && creditCards.isNotEmpty()) ForeignExpenseInput.parse(title) else null
         fun fillQuickExpense() {
+            initialFocusHandled = true
             foreignInput?.let { value -> startForeign(value.charge); updateTitle(value.name) }
             quickExpense?.let { value ->
                 amount = Ledger.inputAmount(value.amountMinor)
@@ -514,10 +577,21 @@ internal fun TransactionEditor(
             }
             dismissInput()
         }
-        OutlinedTextField(title, ::updateTitle, Modifier.fillMaxWidth().focusRequester(titleFocus).bringIntoViewRequester(anchors[1]).testTag("entry-title"), label = { Text("項目名稱") }, placeholder = { Text(if (type == TransactionType.EXPENSE && amount.isBlank()) "例如：午餐 120" else "例如：午餐") }, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { fillQuickExpense() }), enabled = !busy)
-        if (quickExpense != null) AssistChip(onClick = ::fillQuickExpense, enabled = !busy, label = { Text("填入 ${quickExpense.title} · NT$ ${money(quickExpense.amountMinor)}") }, modifier = Modifier.testTag("quick-expense-fill"))
-        if (foreignInput != null) AssistChip(onClick = ::fillQuickExpense, enabled = !busy,
-            label = { Text("填入 ${foreignInput.charge.currency} ${foreignInput.charge.originalText()}") }, modifier = Modifier.testTag("quick-foreign-fill"))
+        // Pin the action to the focused field so the IME cannot push a separate chip below the fold.
+        OutlinedTextField(title, ::updateTitle, Modifier.fillMaxWidth().onFocusChanged {
+            if (it.isFocused) initialFocusHandled = true
+        }.focusRequester(titleFocus).bringIntoViewRequester(anchors[1]).testTag("entry-title"),
+            label = { Text("項目名稱") },
+            placeholder = { Text(if (type == TransactionType.EXPENSE && amount.isBlank()) "例如：午餐 120" else "例如：午餐") },
+            trailingIcon = if (quickExpense != null || foreignInput != null) { {
+                val label = if (foreignInput != null) "填入 ${foreignInput.charge.currency} ${foreignInput.charge.originalText()}"
+                    else "填入名稱與金額"
+                TextButton(onClick = ::fillQuickExpense, enabled = !busy,
+                    modifier = Modifier.testTag(if (foreignInput != null) "quick-foreign-fill" else "quick-expense-fill")
+                        .semantics { contentDescription = label }) { Text("填入") }
+            } } else null,
+            singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { fillQuickExpense() }), enabled = !busy)
         foreign?.let { charge ->
             ForeignChargeDetails(charge, amount, date, requestRate, !busy, onChange = { requestRate = false; foreign = it },
                 onEditOriginal = { dismissInput(); fxDialog = true }, onRequestRate = { amount = ""; requestRate = true }, billingMonth = billingMonth)
@@ -548,7 +622,7 @@ internal fun TransactionEditor(
                         val stored = remember(ruleKey, categoryId, snapshot.categories) { rememberedCategory(ruleKey) == categoryId }
                         val checked = categoryChange ?: stored
                         FilterChip(checked, {
-                            categoryChange = (!checked).takeUnless { it == stored }
+                            pendingCategory = categoryId?.takeIf { checked == stored }?.let { PendingTitleRule(ruleKey, it, !checked) }
                         }, label = { Text(when (categoryChange) {
                             true -> "儲存後記住此分類"
                             false -> "儲存後取消記住此分類"
@@ -573,7 +647,7 @@ internal fun TransactionEditor(
                 val stored = remember(ruleKey, fromId, snapshot.accounts) { rules.account(ruleKey, snapshot.accounts) == fromId }
                 val checked = accountChange ?: stored
                 FilterChip(checked, {
-                    accountChange = (!checked).takeUnless { it == stored }
+                    pendingAccount = fromId?.takeIf { checked == stored }?.let { PendingTitleRule(ruleKey, it, !checked) }
                 }, label = { Text(when (accountChange) {
                     true -> "儲存後記住此付款帳戶"
                     false -> "儲存後取消記住此付款帳戶"
@@ -602,7 +676,7 @@ internal fun TransactionEditor(
             })
         }
         FieldErrorText(error.takeIf { errorField == 5 }, "transaction-form-error")
-        if (original?.type == TransactionType.EXPENSE && onRefund != null) {
+        if (!nestedEdit && original?.type == TransactionType.EXPENSE && onRefund != null) {
             val refunds = Refunds.linked(snapshot, original.id)
             if (refunds.isNotEmpty()) ExpandableDetails("退款紀錄 · ${refunds.size} 筆", "entry-refunds") {
                 refunds.forEach { Text("${it.date} · ${snapshot.accounts.find { a -> a.id == it.toAccountId }?.name.orEmpty()} · ${moneyFormatter()(it.amountMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall) }
@@ -611,11 +685,11 @@ internal fun TransactionEditor(
             OutlinedButton(onClick = { dismissInput(); if (dirty) { errorField = null; error = "請先儲存變更，再新增退款。" } else onRefund(original) }, enabled = !busy && remaining > 0,
                 modifier = Modifier.fillMaxWidth().testTag("add-refund")) { Text(if (remaining > 0) "新增退款" else "已全額退款") }
         }
-        if (original != null && onDuplicate != null) OutlinedButton(onClick = { dismissInput(); save(duplicate = true) }, enabled = !busy,
+        if (!nestedEdit && original != null && onDuplicate != null) OutlinedButton(onClick = { dismissInput(); save(duplicate = true) }, enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("duplicate-transaction")) {
             Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("複製一筆")
         }
-        if (original != null) TextButton(onClick = { dismissInput(); onDelete() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.DeleteOutline, null, tint = Coral); Spacer(Modifier.width(8.dp)); Text("刪除交易", color = Coral) }
+        if (!nestedEdit && original != null) TextButton(onClick = { dismissInput(); onDelete() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.DeleteOutline, null, tint = Coral); Spacer(Modifier.width(8.dp)); Text("刪除交易", color = Coral) }
     }
     if (creatingCategoryFor != null && onCreateCategory != null) {
         CategoryEditorDialog(snapshot, busy, feedback, { creatingCategoryFor = null; pendingCategoryId = null }) { item ->

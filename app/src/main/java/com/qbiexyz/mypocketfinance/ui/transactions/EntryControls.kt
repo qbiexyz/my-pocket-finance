@@ -42,7 +42,7 @@ internal fun EntryTypeSelector(
             types.forEach { option ->
                 val active = type == option
                 val enabled = !busy && (!split || option == TransactionType.EXPENSE)
-                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(pill)
+                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(pill).testTag("entry-type-${option.name}")
                     .selectable(selected = active, enabled = enabled, role = Role.RadioButton) {
                         if (!active) haptic()
                         onSelect(option)
@@ -100,9 +100,13 @@ private fun EntrySummaryAction(
 }
 
 @Composable
-internal fun PreviousEntryFeedback(message: String?) {
+internal fun PreviousEntryFeedback(message: String?, enabled: Boolean, onEdit: (() -> Unit)? = null) {
     if (message == null) return
-    Text(if (LocalAmountsHidden.current) "已儲存上一筆" else message,
-        Modifier.testTag("previous-entry-saved").semantics { liveRegion = LiveRegionMode.Polite },
-        color = Mint, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (LocalAmountsHidden.current) "已儲存上一筆" else message,
+            Modifier.weight(1f).testTag("previous-entry-saved").semantics { liveRegion = LiveRegionMode.Polite },
+            color = Mint, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (onEdit != null) TextButton(onClick = onEdit, enabled = enabled,
+            modifier = Modifier.testTag("edit-previous-entry")) { Text("修改上一筆") }
+    }
 }

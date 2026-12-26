@@ -102,6 +102,13 @@ private fun AmountField(value: String, onValue: (String) -> Unit, label: String,
 }
 
 @Composable
+internal fun PendingIncomeNote(projection: CashProjection) {
+    if (projection.overdueIncome.isEmpty()) return
+    Text("逾期未確認收入 ${money(projection.overdueIncomeMinor)} 未計入，若全部到帳則為 ${money(projection.projectedIfPaid)}。",
+        color = Caution, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("overdue-income"))
+}
+
+@Composable
 private fun CashPanel(snapshot: LedgerSnapshot, asOf: LocalDate, scenario: String, onScenario: (String) -> Unit,
     card: String, onCard: (String) -> Unit, sources: Boolean, onTransaction: (Transaction) -> Unit) {
     val app = LocalContext.current.applicationContext
@@ -130,6 +137,7 @@ private fun CashPanel(snapshot: LedgerSnapshot, asOf: LocalDate, scenario: Strin
         calculate = { FinancialAdvisor.cash(snapshot, asOf, investment, reserve, cardTotal) }) { result ->
         Text("至 ${result.through} " + if (result.unknownSettlements == 0) "預估銀行餘額" else "已知收付後銀行餘額", color = Muted)
         Text(format(result.projected), Modifier.testTag("advisor-projected"), style = MaterialTheme.typography.headlineSmall)
+        PendingIncomeNote(result)
         if (result.unknownSettlements > 0) {
             Text("美股 ${result.unknownSettlements} 筆台幣交割款待確認，暫未計入。", color = Caution, style = MaterialTheme.typography.bodySmall)
         }
@@ -138,7 +146,7 @@ private fun CashPanel(snapshot: LedgerSnapshot, asOf: LocalDate, scenario: Strin
         if (result.overdueExpenses > 0L)
             Text("已計入本月逾期固定支出 ${format(result.overdueExpenses)}。七日預估另列此風險。", color = Muted, style = MaterialTheme.typography.bodySmall)
         result.reserveDifference?.let { delta -> Text(if (delta >= 0) "高於或等於保留額，餘裕 ${format(delta)}" else "低於保留額，差額 ${format(delta)}", color = balanceColor(delta)) }
-        Text("未記日常開支與未提供繳款日期的卡費未估入。固定收支按本月尚待確認的銀行款項估算。", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("未記日常開支與未提供繳款日期的卡費未估入。固定款項計入本月待付支出和今天起的預計收入。", color = Muted, style = MaterialTheme.typography.bodySmall)
         if (sources) {
             val names = snapshot.accounts.associate { it.id to it.name }
             Text("今日銀行存款 ${format(result.deposits)}", style = MaterialTheme.typography.titleSmall)
@@ -148,6 +156,9 @@ private fun CashPanel(snapshot: LedgerSnapshot, asOf: LocalDate, scenario: Strin
             result.futureInvestments.forEach { event -> Text("${event.cashDate} · ${event.symbol} ${investmentKindLabel(event.kind)} · ${names[event.bankAccountId]} ${format(Investments.bankChange(event))}") }
             Text("待確認固定收入 ${format(result.recurringIncome)} · 固定支出 ${format(result.recurringExpense)}")
             result.recurring.forEach { Text("${it.dueDate} · ${it.rule.title} · ${format(it.rule.amountMinor)}", color = Muted) }
+            result.overdueIncome.forEach {
+                Text("未計入 · ${it.dueDate} · ${it.rule.title} · ${format(it.rule.amountMinor)}", color = Caution)
+            }
             Text("另扣卡費 ${format(result.additionalCardPayments)} · 模擬投入 ${format(result.scenario)}")
             Text("未繳卡債合計 ${format(result.creditOutstanding)}，未提供扣款日的卡債不自動列入預估。", color = Muted)
         }

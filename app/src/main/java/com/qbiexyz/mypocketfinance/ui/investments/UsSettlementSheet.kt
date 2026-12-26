@@ -42,6 +42,26 @@ internal fun UsSettlementSheet(
 
     EditorSheet("核對美股交割", close, closeEnabled = !busy, footer = {
         if (pending.isNotEmpty() || feedback != null) {
+            if (entered.isNotEmpty()) {
+                // Avoid netting payments with receipts from different days.
+                val summary = remember(entered, amounts, hidden) {
+                    if (hidden) "本次收付 ••••"
+                    else try {
+                        val (payments, receipts) = entered.partition { it.kind == InvestmentKind.BUY }
+                        fun total(rows: List<InvestmentEvent>) = money(rows.sumOf {
+                            readInvestmentAmount(amounts.getValue(it.id), "台幣收付").toBigInteger()
+                        })
+                        listOfNotNull(
+                            if (payments.isNotEmpty()) "實扣 NT$ ${total(payments)}" else null,
+                            if (receipts.isNotEmpty()) "實收 NT$ ${total(receipts)}" else null
+                        ).joinToString(" · ")
+                    } catch (_: IllegalArgumentException) {
+                        "請先確認已填的台幣金額"
+                    }
+                }
+                Text(summary, modifier = Modifier.padding(horizontal = 20.dp).testTag("us-settlement-totals"),
+                    color = Muted, style = MaterialTheme.typography.bodyMedium)
+            }
             FormFooter(busy, error, feedback, if (entered.isEmpty()) "確認交割" else "確認 ${entered.size} 筆",
                 "us-settlement-confirm", onSave = {
                     val confirmations = try {

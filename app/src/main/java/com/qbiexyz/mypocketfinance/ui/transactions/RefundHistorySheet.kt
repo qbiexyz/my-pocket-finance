@@ -39,7 +39,8 @@ internal fun RefundHistorySheet(snapshot: LedgerSnapshot, expenseId: String, bus
                             Text(refund.date, color = Muted, style = MaterialTheme.typography.bodySmall)
                             Text(refund.title, fontWeight = FontWeight.Medium)
                             Text(snapshot.accounts.find { it.id == refund.toAccountId }?.name.orEmpty(), color = Muted)
-                            AmountText("+${format(refund.amountMinor)}", color = Mint, style = MaterialTheme.typography.titleMedium)
+                            val amount = format(refund.amountMinor)
+                            AmountText(if (amount == "0") amount else "+$amount", color = Mint, style = MaterialTheme.typography.titleMedium)
                         }
                         Icon(Icons.Default.ChevronRight, null, tint = Muted)
                     }

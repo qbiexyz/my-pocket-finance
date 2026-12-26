@@ -100,7 +100,7 @@ class AiEntryFlowTest {
         generate()
         compose.onNodeWithTag("cancel-apply-ai").performClick()
         compose.onNodeWithTag("entry-title").performScrollTo().assertTextContains("原草稿")
-        compose.onNodeWithTag("entry-amount").assertTextContains("100.00")
+        compose.onNodeWithTag("entry-amount").assertTextContains("100")
         compose.onNodeWithTag("split-category").assertIsSelected()
         compose.onNodeWithTag("entry-note").performScrollTo().assertTextContains("保留備註")
         compose.onNodeWithTag("entry-date").performScrollTo().assert(hasAnyDescendant(hasText("2026-10-01")))
@@ -170,8 +170,11 @@ class AiEntryFlowTest {
 
     @Test fun explicitlyRememberedTitleAppliesOfflineAndCanBeForgotten() {
         val rules = context.getSharedPreferences("entry_title_categories", Context.MODE_PRIVATE)
+        val before = rules.getString("指定午餐", null)
         try {
+            rules.edit().remove("指定午餐").commit()
             render()
+            compose.onNodeWithTag("entry-amount").performTextInput("85")
             // Finish text input before targeting the picker. Its position changes with IME insets.
             compose.onNodeWithTag("entry-title").performTextInput("指定午餐")
             compose.onNodeWithTag("entry-title").performImeAction()
@@ -190,15 +193,25 @@ class AiEntryFlowTest {
             compose.onNodeWithTag("recent-categories").performScrollToNode(hasTestTag("recent-category-meal"))
             compose.onNodeWithTag("recent-category-meal").performClick()
             compose.onNodeWithTag("remember-title-category").performScrollTo().performClick()
-            compose.runOnIdle { visible = false }
-            compose.waitForIdle()
-            compose.runOnIdle { visible = true }
-            compose.onNodeWithTag("entry-title").performTextInput("指定午餐")
+            compose.runOnIdle { assertNull(rules.getString("指定午餐", null)) }
+            compose.onNodeWithTag("save-transaction").performClick()
+            compose.runOnIdle {
+                assertFalse(visible)
+                assertEquals("meal", rules.getString("指定午餐", null))
+                visible = true
+            }
+            compose.onNodeWithTag("entry-amount").performTextInput("90")
+            compose.onNodeWithTag("entry-title").performScrollTo().performTextInput("指定午餐")
             compose.onNodeWithContentDescription("分類").performScrollTo().assertTextContains("飲食 / 餐飲")
             compose.onNodeWithTag("remember-title-category").performScrollTo().performClick()
-            compose.runOnIdle { assertNull(rules.getString("指定午餐", null)) }
+            compose.runOnIdle { assertEquals("meal", rules.getString("指定午餐", null)) }
+            compose.onNodeWithTag("save-transaction").performClick()
+            compose.runOnIdle {
+                assertNull(rules.getString("指定午餐", null))
+                assertEquals(listOf(8_500L, 9_000L), saved.map { it.amountMinor })
+            }
             assertEquals(0, calls.get())
-        } finally { rules.edit().remove("指定午餐").commit() }
+        } finally { rules.edit().putString("指定午餐", before).commit() }
     }
 
     @Test fun withoutKeyOffersSettingsAndKeepsDescriptionWhenReturning() {
@@ -236,7 +249,7 @@ class AiEntryFlowTest {
         compose.onNodeWithTag("ai-entry-description").performTextInput("午餐 120")
         compose.onNodeWithTag("ai-entry-generate").performScrollTo().performClick()
         compose.onNodeWithTag("entry-title").performScrollTo().assertTextContains("午餐")
-        compose.onNodeWithTag("entry-amount").assertTextContains("120.00")
+        compose.onNodeWithTag("entry-amount").assertTextContains("120")
         assertEquals(0, calls.get()); assertTrue(saved.isEmpty())
     }
 
@@ -247,7 +260,7 @@ class AiEntryFlowTest {
             render()
             compose.onNodeWithTag("entry-title").performScrollTo().performTextInput("早餐店 85")
             compose.onNodeWithTag("quick-expense-fill").performScrollTo().performClick()
-            compose.onNodeWithTag("entry-amount").assertTextContains("85.00")
+            compose.onNodeWithTag("entry-amount").assertTextContains("85")
             compose.onNodeWithTag("save-transaction").performClick()
             compose.runOnIdle {
                 assertEquals("meal", saved.single().categoryId)
@@ -260,7 +273,12 @@ class AiEntryFlowTest {
     private fun render(seed: Transaction? = null) {
         compose.setContent { PocketFinanceTheme { Surface {
             if (visible) TransactionEditor(fixture, null, null, false, false, false, null, { visible = false },
-                { tx, _ -> saved += tx; visible = false }, {}, {}, seed = seed, ai = ai)
+                { tx, _ -> saved += tx; visible = false }, {}, {}, seed = seed, ai = ai,
+                onCommitEntry = { tx, _, _, afterSave ->
+                    saved += tx
+                    afterSave()
+                    visible = false
+                })
         } } }
     }
     private fun openAi() {

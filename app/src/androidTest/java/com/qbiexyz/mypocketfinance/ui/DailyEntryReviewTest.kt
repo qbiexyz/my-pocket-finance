@@ -43,13 +43,22 @@ class DailyEntryReviewTest {
         val name = "測試餐點"
         val before = rules.getString(name, null)
         var sequence by mutableIntStateOf(0)
+        var finishWrite: (() -> Unit)? = null
         try {
             rules.edit().remove(name).commit()
             compose.setContent {
                 PocketFinanceTheme {
                     key(sequence) {
                         TransactionEditor(base.copy(transactions = listOf(manual)), null, null, false, false, false,
-                            null, {}, { _, _ -> error("No automatic save") }, {}, {})
+                            null, { sequence++ }, { _, _ -> error("No automatic save") }, {}, {},
+                            onSaveAndContinue = { _, _ -> error("Expected deferred rule change") },
+                            onCommitEntry = { tx, favorite, again, afterSave ->
+                                assertEquals(name, tx.title)
+                                assertEquals("test-cash", tx.fromAccountId)
+                                assertFalse(favorite)
+                                assertTrue(again)
+                                finishWrite = afterSave
+                            })
                     }
                 }
             }
@@ -59,7 +68,27 @@ class DailyEntryReviewTest {
             compose.onNodeWithContentDescription("付款帳戶").assertTextContains("玉山信用卡", substring = true)
             click("quick-account-test-cash")
             click("remember-title-account")
-            compose.runOnIdle { assertEquals("test-cash", rules.getString(name, null)); sequence++ }
+            compose.onNodeWithTag("remember-title-account").assertIsSelected()
+            compose.runOnIdle { assertNull(rules.getString(name, null)) }
+            compose.onNodeWithContentDescription("關閉").performClick()
+            compose.onNodeWithText("放棄離開").performClick()
+            compose.runOnIdle {
+                assertNull(rules.getString(name, null))
+                assertNull(finishWrite)
+            }
+            compose.onNodeWithTag("entry-amount").performTextInput("85")
+            click("quick-category-test-food")
+            compose.onNodeWithContentDescription("付款帳戶").assertTextContains("玉山信用卡", substring = true)
+            click("quick-account-test-cash")
+            click("remember-title-account")
+            compose.onNodeWithTag("save-and-continue").performClick()
+            compose.runOnIdle {
+                // The callback must be inert until the transaction write is confirmed.
+                assertNull(rules.getString(name, null))
+                requireNotNull(finishWrite).invoke()
+                assertEquals("test-cash", rules.getString(name, null))
+                sequence++
+            }
             click("quick-category-test-food")
             compose.onNodeWithContentDescription("付款帳戶").assertTextContains("現金")
             compose.onNodeWithContentDescription("付款帳戶").performScrollTo().performClick()
@@ -73,6 +102,57 @@ class DailyEntryReviewTest {
             click("quick-category-test-food")
             compose.onNodeWithContentDescription("付款帳戶").assertTextContains("請選擇")
         } finally { rules.edit().putString(name, before).commit() }
+    }
+
+    @Test fun unpinnedNameCanBeUpdatedAndClearedWithoutWritingAnEntry() {
+        val rules = EntryTitleRules(InstrumentationRegistry.getInstrumentation().targetContext)
+        val name = "未固定測試名稱"
+        rules.rememberAccount(name, "test-card")
+        try {
+            compose.setContent { PocketFinanceTheme { EntryRuleManager(base.copy(quickNames = emptyList())) {} } }
+            compose.onNodeWithText(name).performScrollTo().performClick()
+            compose.onNodeWithContentDescription("帶入分類").performScrollTo().performClick()
+            compose.onNodeWithText("飲食／測試餐點").performClick()
+            compose.onNodeWithText("儲存規則").performScrollTo().performClick()
+            compose.waitForIdle()
+            assertEquals("test-food", rules.category(name, base.categories))
+            assertEquals("test-card", rules.account(name, base.accounts))
+            compose.onNodeWithText(name).performScrollTo().performClick()
+            compose.onNodeWithText("清除兩項規則").performScrollTo().performClick()
+            compose.onNodeWithText("清除").performClick()
+            compose.waitForIdle()
+            assertFalse(name in rules.titles())
+        } finally {
+            rules.rememberAccount(name, null)
+            rules.rememberCategory(name, null)
+        }
+    }
+
+    @Test fun titleRuleChangesAreIndependentAndNamesAreSortedWithoutDuplicates() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val rules = EntryTitleRules(context)
+        val names = listOf("synthetic a", "synthetic b", "synthetic c")
+        val original = rules.titles()
+        check(names.none { it in original })
+        try {
+            val tx = manual.copy(title = " Synthetic B ")
+            val apply = requireNotNull(rules.afterSave(tx, true, true))
+            assertEquals(original, rules.titles())
+            apply()
+            rules.rememberAccount(names[0], "test-bank")
+            rules.rememberCategory(names[2], "test-food")
+            assertEquals((original + names).sorted(), rules.titles())
+            assertEquals("test-cash", rules.account(names[1], base.accounts))
+            assertEquals("test-food", rules.category(names[1], base.categories))
+            assertNull(rules.afterSave(tx, null, null))
+            assertNull(rules.afterSave(tx.copy(type = TransactionType.INCOME), true, true))
+            requireNotNull(rules.afterSave(tx, false, null)).invoke()
+            assertNull(rules.category(names[1], base.categories))
+            assertEquals("test-cash", rules.account(names[1], base.accounts))
+            assertEquals((original + names).sorted(), rules.titles())
+        } finally {
+            names.forEach { rules.rememberCategory(it, null); rules.rememberAccount(it, null) }
+        }
     }
 
     @Test fun missingAccountAndCategoryCanBeCreatedWithoutLosingTheDraft() {
@@ -203,7 +283,7 @@ class DailyEntryReviewTest {
             compose.onNodeWithTag("foreign-original-input").performTextReplacement("2000")
             compose.onNodeWithText("估算台幣").performClick()
             compose.waitUntil(10_000) {
-                compose.onAllNodes(hasTestTag("entry-amount") and hasText("408.00")).fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(hasTestTag("entry-amount") and hasText("408")).fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithTag("save-transaction").performClick()
             compose.runOnIdle {

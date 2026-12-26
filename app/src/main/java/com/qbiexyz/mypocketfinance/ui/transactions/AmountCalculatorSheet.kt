@@ -25,7 +25,7 @@ internal fun AmountCalculatorSheet(initial: String, onClose: () -> Unit, onApply
         Column(Modifier.fillMaxWidth().heightIn(max = maximumHeight).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("金額計算機", style = MaterialTheme.typography.titleLarge)
             Text(expression.ifEmpty { "0" }, Modifier.testTag("calculator-expression"), style = MaterialTheme.typography.headlineSmall, maxLines = 3)
-            Text(result.fold({ "= ${money(it)}" }, { it.message ?: "請檢查算式" }), Modifier.testTag("calculator-result"), color = if (result.isSuccess) Accent else Muted)
+            Text(result.fold({ "= ${exactMoney(it)}" }, { it.message ?: "請檢查算式" }), Modifier.testTag("calculator-result"), color = if (result.isSuccess) Accent else Muted)
             listOf(listOf("7", "8", "9", "÷"), listOf("4", "5", "6", "×"), listOf("1", "2", "3", "−"), listOf("0", ".", "⌫", "+")).forEach { keys ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { keys.forEach { key ->
                     OutlinedButton(onClick = { if (key == "⌫") expression = expression.dropLast(1) else if (expression.length < 200) expression += key },
@@ -34,7 +34,7 @@ internal fun AmountCalculatorSheet(initial: String, onClose: () -> Unit, onApply
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(onClick = { expression = "" }, modifier = Modifier.testTag("calculator-clear")) { Text("清除") }
-                Button(onClick = { result.getOrNull()?.let { onApply(Ledger.formatAmount(it)) } }, enabled = result.isSuccess,
+                Button(onClick = { result.getOrNull()?.let { onApply(Ledger.inputAmount(it)) } }, enabled = result.isSuccess,
                     modifier = Modifier.weight(1f).testTag("calculator-apply")) { Text("套用金額") }
             }
         }

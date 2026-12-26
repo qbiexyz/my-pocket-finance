@@ -43,10 +43,14 @@ internal fun kindLabel(kind: AccountKind) = when (kind) {
     AccountKind.BANK -> "銀行"
     AccountKind.CREDIT -> "信用卡"
 }
-internal fun money(minor: Long) = formatMoney(java.math.BigDecimal.valueOf(minor, 2))
-internal fun money(minor: java.math.BigInteger) = formatMoney(java.math.BigDecimal(minor, 2))
-internal fun estimatedTwd(minor: java.math.BigInteger) =
-    formatMoney(java.math.BigDecimal(minor, 2).setScale(0, java.math.RoundingMode.HALF_UP))
+internal fun money(minor: Long) = TwdDisplay.amount(minor)
+internal fun money(minor: java.math.BigInteger) = TwdDisplay.amount(minor)
+internal fun averageTwd(minor: Long, days: Int) = TwdDisplay.average(minor, days)
+internal fun estimatedTwd(minor: java.math.BigInteger) = money(minor)
+
+// Prices, original currencies and exact editor previews keep their fractional precision.
+internal fun exactMoney(minor: Long) = formatMoney(java.math.BigDecimal.valueOf(minor, 2))
+internal fun exactMoney(minor: java.math.BigInteger) = formatMoney(java.math.BigDecimal(minor, 2))
 private fun formatMoney(amount: java.math.BigDecimal) =
     java.text.NumberFormat.getNumberInstance(java.util.Locale.TAIWAN).apply { maximumFractionDigits = 2 }.format(amount)
 internal fun categoryName(category: Category?) = category?.let { "${it.major} · ${it.minor}" } ?: "未分類"

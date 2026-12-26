@@ -36,7 +36,7 @@ internal fun TransactionFilterMenu(
     var page by remember { mutableStateOf("main") }
     var selectedMajor by remember { mutableStateOf<String?>(null) }
     val dismissInput = inputDismissAction()
-    val format = moneyFormatter()
+    val format = exactMoneyFormatter()
     val count = (if (amount == null) 0 else 1) + (if (type == null) 0 else 1) + majors.size + accounts.size
     val scroll = remember(page, selectedMajor) { ScrollState(0) }
     Box {
@@ -148,8 +148,8 @@ private fun MenuCheckRow(label: String, checked: Boolean, tag: String, onToggle:
 @Composable
 private fun AmountFilterFields(current: TransactionAmount?, onApply: (TransactionAmount?) -> Unit) {
     var mode by rememberSaveable { mutableStateOf(current?.mode ?: AmountMode.EQ) }
-    var first by rememberSaveable { mutableStateOf(current?.first?.let(Ledger::formatAmount).orEmpty()) }
-    var last by rememberSaveable { mutableStateOf(current?.takeIf { it.mode == AmountMode.BETWEEN }?.last?.let(Ledger::formatAmount).orEmpty()) }
+    var first by rememberSaveable { mutableStateOf(current?.first?.let(Ledger::inputAmount).orEmpty()) }
+    var last by rememberSaveable { mutableStateOf(current?.takeIf { it.mode == AmountMode.BETWEEN }?.last?.let(Ledger::inputAmount).orEmpty()) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val dismissInput = inputDismissAction()
     Column(Modifier.fillMaxWidth().imePadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

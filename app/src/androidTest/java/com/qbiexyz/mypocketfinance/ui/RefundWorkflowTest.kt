@@ -129,7 +129,7 @@ class RefundWorkflowTest {
         compose.onNodeWithTag("calculator-result").performScrollTo()
         screenshot("calculator")
         compose.onNodeWithTag("calculator-apply").performScrollTo().performClick()
-        compose.onNodeWithTag("entry-amount").assertTextContains("24.00")
+        compose.onNodeWithTag("entry-amount").assertTextContains("24")
         compose.onNodeWithContentDescription("關閉").performClick()
         compose.onNodeWithText("放棄離開").performClick()
         assertEquals(fixture.transactions.toSet(), read().transactions.toSet())
@@ -151,7 +151,7 @@ class RefundWorkflowTest {
         screenshot("planning")
         compose.onNodeWithTag("menu-budget-meal").performClick()
         compose.onNodeWithTag("edit-budget-meal").performClick()
-        compose.onNodeWithTag("budget-limit").assertTextContains("300.00")
+        compose.onNodeWithTag("budget-limit").assertTextContains("300")
         assertEquals(fixture.transactions.toSet(), read().transactions.toSet())
     }
     private fun read() = runBlocking { repository.snapshot() }

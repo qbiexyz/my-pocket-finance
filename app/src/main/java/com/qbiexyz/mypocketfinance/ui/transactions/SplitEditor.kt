@@ -42,7 +42,7 @@ internal data class SplitDraft(
 ) : java.io.Serializable {
     companion object {
         fun from(part: TransactionSplit, categories: List<Category>) = SplitDraft(
-            part.id, Ledger.formatAmount(part.amountMinor), part.categoryId,
+            part.id, Ledger.inputAmount(part.amountMinor), part.categoryId,
             categories.find { it.id == part.categoryId }?.major, part.title
         )
     }
@@ -153,7 +153,7 @@ internal fun SplitEditor(
                                 val remaining = whole - other
                                 require(remaining > BigInteger.ZERO) { "已無剩餘金額，請先調整其他拆分。" }
                                 // Positive remaining <= total (a parsed Long), because every other amount is nonnegative.
-                                update(part.copy(amount = Ledger.formatAmount(remaining.toLong())))
+                                update(part.copy(amount = Ledger.inputAmount(remaining.toLong())))
                             }.onFailure { fillError = it.message ?: "無法填入剩餘金額。" }
                         }, enabled = !busy, modifier = Modifier.testTag("fill-split-$index")) { Text("填入剩餘金額") }
                         CategoryField("第 ${index + 1} 筆分類", part.categoryId, categories, !busy, recentCategories,

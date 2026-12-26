@@ -19,7 +19,8 @@ import java.time.YearMonth
 internal fun CardStatementSheet(
     snapshot: LedgerSnapshot, cardId: String, busy: Boolean, feedback: String?, onClose: () -> Unit,
     onSaveSetup: (CardBillingSetup) -> Unit, onSaveBill: (CardBill, CardBill?) -> Unit,
-    onConfirm: (CardBill, CardPaymentReview) -> Unit, foreignItems: @Composable (CardBill) -> Unit = {}
+    onConfirm: (CardBill, CardPaymentReview) -> Unit, requestedMonth: String? = null,
+    foreignItems: @Composable (CardBill) -> Unit = {}
 ) {
     val card = snapshot.accounts.find { it.id == cardId } ?: return
     val today = rememberLedgerToday()
@@ -37,13 +38,19 @@ internal fun CardStatementSheet(
         } else {
             val monthNow = YearMonth.from(today)
             val lastClosed = if (setup != null && today.dayOfMonth < minOf(setup.closeDay, monthNow.lengthOfMonth())) monthNow.minusMonths(1) else monthNow
-            val initial = bills.filterNot { it.confirmed }.minByOrNull { it.dueDate }?.month ?:
+            val initial = bills.firstOrNull { it.month == requestedMonth }?.month ?:
+                bills.filterNot { it.confirmed }.minByOrNull { it.dueDate }?.month ?:
                 if (setup == null) bills.maxOf { it.month } else lastClosed.toString()
-            var monthText by rememberSaveable(cardId) { mutableStateOf(initial) }
+            var monthText by rememberSaveable(cardId, requestedMonth) { mutableStateOf(initial) }
             val month = YearMonth.parse(monthText)
             MonthSelector(month, { monthText = it.toString() }, "bill-")
-            if (!card.archived) TextButton(onClick = { editingSetup = true }, modifier = Modifier.testTag("bill-settings")) { Text("扣繳設定") }
             val stored = bills.find { it.month == monthText }
+            val focused = monthText == requestedMonth && stored != null
+            if (!card.archived || focused) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (focused) ForecastSelection("資金預估所選帳單", "bill-focus-$cardId-$monthText",
+                    Modifier.weight(1f).wrapContentWidth(Alignment.Start))
+                if (!card.archived) TextButton(onClick = { editingSetup = true }, modifier = Modifier.testTag("bill-settings")) { Text("扣繳設定") }
+            }
             val template = stored ?: setup?.let { CardStatements.template(it, month) }
             if (template == null) Text("本月沒有已儲存的帳單。", color = Muted)
             else key(cardId, monthText) {
@@ -94,7 +101,8 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
     val dismissInput = inputDismissAction()
     val hide = LocalAmountsHidden.current
     fun display(value: BigInteger) = if (hide) "••••" else money(value)
-    var amount by rememberSaveable(stored?.actualMinor) { mutableStateOf(stored?.let { Ledger.formatAmount(it.actualMinor) }.orEmpty()) }
+    fun outstanding(value: BigInteger) = if (hide) "NT$ ••••" else TwdDisplay.shortfall(value)
+    var amount by rememberSaveable(stored?.actualMinor) { mutableStateOf(stored?.let { Ledger.inputAmount(it.actualMinor) }.orEmpty()) }
     var start by rememberSaveable(template.startDate) { mutableStateOf(template.startDate) }
     var close by rememberSaveable(template.closeDate) { mutableStateOf(template.closeDate) }
     var due by rememberSaveable(template.dueDate) { mutableStateOf(template.dueDate) }
@@ -117,7 +125,7 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
         val unconfirmed = remember(snapshot.transactions, start, close, template.cardId, template.month) {
             snapshot.transactions.count { it.foreignCard?.confirmed == false && CardStatements.includes(it, draft) }
         }
-        StatementEstimate(start, close, display(estimate), unconfirmed, actual?.toBigInteger()?.minus(estimate), ::display)
+        StatementEstimate(start, close, display(estimate), unconfirmed, actual?.toBigInteger()?.minus(estimate))
         foreignItems(draft)
     } else {
         Text("請核對帳期開始與本月結帳日，再查看估算與明細。", color = Coral)
@@ -157,7 +165,7 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
         if (suggested.isNotEmpty()) Text("可能已繳 NT$ ${display(suggested.sumOf { it.amountMinor.toBigInteger() })}（待核對）", color = Caution)
         if (scheduled.isNotEmpty()) Text("另有預登繳款 NT$ ${display(scheduled.sumOf { it.amountMinor.toBigInteger() })}，入帳後才能核銷。", color = Muted)
         if (selected.toSet() == suggested.mapTo(hashSetOf()) { it.id })
-            Text("依目前配對，預計尚需 NT$ ${display(projection.remainingMinor.toBigInteger())}")
+            Text("依目前配對，預計尚需 ${outstanding(projection.remainingMinor.toBigInteger())}")
         else Text("已調整勾選，請核對下方本次扣款。", color = Muted)
         Text("請確認勾選的繳款屬於本期。取消勾選會增加本次登錄金額。", color = Muted, style = MaterialTheme.typography.bodySmall)
     }
@@ -179,9 +187,9 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
     var confirming by remember(stored) { mutableStateOf<CardPaymentReview?>(null) }
     if (remaining.signum() >= 0) PlanningCard {
         val afterDebit = bankBalance.toBigInteger() - remaining
-        Text("$bankName · " + (if (scheduled.isEmpty()) "尚待扣款" else "未核銷（含預登）") + " NT$ ${display(remaining)}")
+        Text("$bankName · " + (if (scheduled.isEmpty()) "尚待扣款" else "未核銷（含預登）") + " ${outstanding(remaining)}")
         Text("依目前餘額，扣後預估 NT$ ${display(afterDebit)}", color = Muted)
-        if (remaining.signum() > 0 && afterDebit.signum() < 0) Text("尚差 NT$ ${display(afterDebit.abs())}", color = Coral)
+        if (remaining.signum() > 0 && afterDebit.signum() < 0) Text("尚差 ${outstanding(afterDebit)}", color = Coral)
     } else Text("勾選的繳款超過本期應繳。", color = Coral)
     val allowed = close <= today.toString() && remaining.signum() >= 0 && (remaining.signum() == 0 || due <= today.toString())
     Button({ confirming = review }, enabled = !busy && allowed, modifier = Modifier.fillMaxWidth().testTag("bill-confirm")) {
@@ -196,7 +204,7 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
                     if (debit.signum() > 0 && frozen.candidates.any { it.date >= stored.closeDate && it.id !in frozen.selectedIds })
                         Text("有可能屬於本期的繳款未勾選，請確認沒有重複扣款。", color = Caution)
                     if (frozen.selectedIds.isNotEmpty()) Text("核銷已記繳款 ${frozen.selectedIds.size} 筆，合計 NT$ ${display(actual.toBigInteger() - debit)}。")
-                    Text(if (debit == BigInteger.ZERO) "以本期已核對金額結清。" else "將從 $bankName 登錄 NT$ ${display(debit)} 的繳卡費。")
+                    Text(if (debit == BigInteger.ZERO) "以本期已核對金額結清。" else "將從 $bankName 登錄 ${outstanding(debit)} 的繳卡費。")
                 }
             },
             confirmButton = { TextButton({ confirming = null; onConfirm(stored, frozen) }, enabled = !busy, modifier = Modifier.testTag("bill-confirm-final")) { Text("確認") } },
@@ -206,14 +214,14 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
 
 @Composable
 private fun StatementEstimate(start: String, close: String, estimate: String, unconfirmed: Int,
-    difference: BigInteger?, display: (BigInteger) -> String) {
+    difference: BigInteger?) {
     PlanningCard {
         val end = LocalDate.parse(close).minusDays(1)
         Text("$start 至 $end · 依刷卡日估算", color = Muted)
         Text("帳本估算 NT$ $estimate", style = MaterialTheme.typography.titleMedium)
         if (unconfirmed > 0) Text("含 $unconfirmed 筆尚待核對的外幣台幣估算。", color = Muted, style = MaterialTheme.typography.bodySmall)
         if (difference != null) {
-            Text(if (difference == BigInteger.ZERO) "帳本估算與應繳總額相符" else "差額（帳單 − 估算）NT$ ${display(difference)}",
+            Text(if (difference == BigInteger.ZERO) "帳本估算與應繳總額相符" else "差額（帳單 − 估算）${if (LocalAmountsHidden.current) "NT$ ••••" else TwdDisplay.difference(difference)}",
                 color = if (difference == BigInteger.ZERO) Mint else Coral)
             if (difference != BigInteger.ZERO) Text("可核對跨期請款、退款、國外手續費或漏記款項。", color = Muted, style = MaterialTheme.typography.bodySmall)
         }

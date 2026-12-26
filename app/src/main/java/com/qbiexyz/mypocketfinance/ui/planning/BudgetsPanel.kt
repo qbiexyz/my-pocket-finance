@@ -88,13 +88,20 @@ internal fun BudgetsPanel(snapshot: LedgerSnapshot, busy: Boolean, feedback: Str
                             color = if (hidden) Muted else if (projectedRemaining.signum() < 0) Coral else Accent,
                             fontWeight = FontWeight.SemiBold)
                     }
+                    if (month == YearMonth.from(asOf)) {
+                        val days = month.lengthOfMonth() - asOf.dayOfMonth + 1
+                        val daily = if (LocalAmountsHidden.current) "••••"
+                            else TwdDisplay.average(projectedRemaining.max(java.math.BigInteger.ZERO), days)
+                        Text("含今天剩 $days 天 · 每日參考 NT$ $daily", Modifier.testTag("budget-daily-${budget.id}"),
+                            color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
                     if (breakdown.possibleManualMinor.signum() > 0) Text("固定支出已有相符交易，未重複預計。請到固定收支核對。", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }, onFailure = { Text(it.message ?: "無法計算預算", color = Coral) })
 
             }
         }
         item { ExpandableDetails("預算計算方式", "budget-rules") {
-            Text("實色是截至今天的支出，淡色是預登及待付固定支出帶來的預計增量。預計剩餘排除已有相符交易的固定支出，未入帳款項不改變目前剩餘額。退款沖減退款當月，轉帳與繳卡費不計入。每月獨立計算。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("實色是截至今天的支出，淡色是預登及待付固定支出帶來的預計增量。預計剩餘排除已有相符交易的固定支出，未入帳款項不改變目前剩餘額。每日參考將本月預計剩餘平均分到今天至月底，超支時顯示 0 元。退款沖減退款當月，轉帳與繳卡費不計入。每月獨立計算。", color = Muted, style = MaterialTheme.typography.bodySmall)
         } }
     }
     editing?.let { id -> BudgetEditor(snapshot, monthText, snapshot.planning.budgets.find { it.id == id }, busy, feedback, { editing = null }, onSave) }
@@ -107,7 +114,7 @@ private fun BudgetEditor(snapshot: LedgerSnapshot, month: String, original: Mont
     val id = rememberSaveable { original?.id ?: UUID.randomUUID().toString() }
     var isTotal by rememberSaveable { mutableStateOf(original?.major == null) }
     var major by rememberSaveable { mutableStateOf(original?.major) }
-    var amount by rememberSaveable { mutableStateOf(original?.limitMinor?.let(Ledger::formatAmount).orEmpty()) }
+    var amount by rememberSaveable { mutableStateOf(original?.limitMinor?.let(Ledger::inputAmount).orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     var errorField by remember { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }

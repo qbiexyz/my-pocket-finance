@@ -12,10 +12,14 @@ data class ForecastItem(
     val sourceId: String,
     val isSettlement: Boolean = false,
     val executed: Boolean = true,
-    val possibleCardPaymentMinor: Long = 0L
+    val possibleCardPaymentMinor: Long = 0L,
+    // A past or missing trade settlement date can land on today's row. Preserve the actual group.
+    val settlementGroup: String? = null
 )
 
-data class OverdueExpenses(val count: Int = 0, val amountMinor: BigInteger = BigInteger.ZERO)
+data class OverdueExpenses(
+    val count: Int = 0, val amountMinor: BigInteger = BigInteger.ZERO, val oldest: DueOccurrence? = null
+)
 
 data class AccountForecastDay(
     val accountId: String,
@@ -103,7 +107,8 @@ object CashForecast {
             val settlement = event.kind == InvestmentKind.BUY || event.kind == InvestmentKind.SELL
             val title = listOf(event.symbol, label, if (event.date > first) "預登" else "", if (unknown) "台幣待確認" else "").filter(String::isNotBlank).joinToString(" ")
             add(id, event.cashDate, ForecastItem(title, if (unknown) null else Investments.bankChange(event),
-                ForecastKind.INVESTMENT, event.id, settlement, event.date <= first))
+                ForecastKind.INVESTMENT, event.id, settlement, event.date <= first,
+                settlementGroup = if (unknown) event.settlementDate.orEmpty() else null))
         }
 
         val names = snapshot.accounts.associate { it.id to it.name }
@@ -121,7 +126,9 @@ object CashForecast {
             if (matched) continue
             val id = item.rule.accountId
             val prior = late[id] ?: OverdueExpenses()
-            late[id] = OverdueExpenses(prior.count + 1, prior.amountMinor + item.rule.amountMinor.toBigInteger())
+            val oldest = prior.oldest
+            late[id] = OverdueExpenses(prior.count + 1, prior.amountMinor + item.rule.amountMinor.toBigInteger(),
+                if (oldest == null || item.dueDate < oldest.dueDate) item else oldest)
         }
         for ((item, matched) in plans.pending(today, end, banks.keys)) {
             if (matched) continue
@@ -169,6 +176,9 @@ object CashForecast {
     internal fun recurring(snapshot: LedgerSnapshot, from: LocalDate, through: LocalDate, banks: Set<String>): List<DueOccurrence> =
         PlanningProjection(snapshot).pending(from, through, banks).filterNot { it.second }.map { it.first }
             .sortedWith(compareBy<DueOccurrence> { it.dueDate }.thenBy { it.rule.id }).toList()
+
+    fun firstShortfall(days: List<AccountForecastDay>): AccountForecastDay? =
+        days.asSequence().filter { it.showInDetails && it.knownGapMinor.signum() > 0 }.minByOrNull { it.date }
 
     fun warning(days: List<AccountForecastDay>): AccountForecastDay? = days.asSequence()
         .filter { it.showInDetails && it.risk > 0 }

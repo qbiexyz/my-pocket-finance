@@ -144,18 +144,18 @@ class AiAndFavoritesIntegrationTest {
         compose.onNodeWithText("依據：收支加總、分類彙總").assertExists()
         compose.captureValidation("ai-summary")
         compose.onNodeWithTag("ai-sources").performScrollTo().performClick()
-        compose.onAllNodesWithText("原支出：150.00").fetchSemanticsNodes().also { assertTrue(it.isNotEmpty()) }
-        compose.onAllNodesWithText("退款：10.00").fetchSemanticsNodes().also { assertTrue(it.isNotEmpty()) }
+        compose.onAllNodesWithText("原支出：150").fetchSemanticsNodes().also { assertTrue(it.isNotEmpty()) }
+        compose.onAllNodesWithText("退款：10").fetchSemanticsNodes().also { assertTrue(it.isNotEmpty()) }
         compose.onNodeWithText("分類淨支出").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("餐點 · 120.00").assertExists()
-        compose.onNodeWithText("飲料 · 20.00").assertExists()
+        compose.onNodeWithText("餐點 · 120").assertExists()
+        compose.onNodeWithText("飲料 · 20").assertExists()
         compose.onNodeWithText("id：meal").assertDoesNotExist()
         compose.onNodeWithText("上期比較").performScrollTo().assertIsDisplayed()
         compose.captureValidation("ai-readable-sources")
         compose.onNodeWithTag("ai-money-visibility").performClick()
         compose.onNodeWithText("已隱藏 AI 解讀與金額").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(explanation).assertDoesNotExist()
-        compose.onAllNodesWithText("原支出：150.00", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("原支出：150", useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithTag("ai-sources").assertDoesNotExist()
         assertTrue(context.getSharedPreferences("display_preferences", Context.MODE_PRIVATE).getBoolean("overview_hide_amounts", false))
     }
@@ -177,9 +177,9 @@ class AiAndFavoritesIntegrationTest {
         renderAssistant(AiUiState(configured = true, summary = summary, analysis = AiAnalysis(listOf(AiPoint("淨支出較上月減少。", listOf("comparison"))))))
         compose.onNodeWithTag("ai-sources").performScrollTo().performClick()
         compose.onNodeWithText("完整月份").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("淨支出增減：-60.00").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("淨支出增減：-60").performScrollTo().assertIsDisplayed()
         compose.onAllNodes(hasText("currentNetExpense", substring = true), useUnmergedTree = true).assertCountEquals(0)
-        compose.onNodeWithText("飲食 · 140.00（上期 200.00，增減 -60.00）").assertExists()
+        compose.onNodeWithText("飲食 · 140（上期 200，增減 -60）").assertExists()
         compose.captureValidation("ai-readable-comparison")
     }
 

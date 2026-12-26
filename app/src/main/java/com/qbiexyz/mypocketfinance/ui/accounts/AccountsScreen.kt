@@ -41,6 +41,8 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
     val format = moneyFormatter()
     val currentDate = rememberLedgerToday()
     val settlementId = rememberSettlementAccount(snapshot)
+    val forecast = rememberForecast(snapshot, currentDate, thresholdMinor)
+    val byAccount = remember(forecast) { forecast?.getOrNull()?.groupBy { it.accountId }.orEmpty() }
     val balances = remember(snapshot, currentDate) { Ledger.balancesAsOf(snapshot, currentDate) }
     val settlements = remember(snapshot.investments, balances, currentDate) {
         pendingSettlements(snapshot.investments, balances, currentDate)
@@ -74,7 +76,7 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
             }
         }
         if (onForecast != null && snapshot.accounts.any { it.kind == AccountKind.BANK }) item {
-            ForecastButton(snapshot, currentDate, thresholdMinor, false, onForecast)
+            ForecastButton(snapshot, forecast, false, onForecast)
         }
         if (snapshot.accounts.isEmpty()) item { EmptyState("尚未新增帳戶", "先建立現金、銀行或信用卡帳戶。", Icons.Default.AccountBalanceWallet) }
         AccountGroup.entries.forEach { group ->
@@ -129,14 +131,15 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
                         settlements[account.id]?.let { days ->
                             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
                                 Text("僅計已記錄的交割收付", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                PendingSettlementLine(days.first(), currentDate, awaiting.any { it.cashDate <= days.first().date }, thresholdMinor)
+                                PendingSettlementLine(days.first(), currentDate, awaiting.any { it.cashDate <= days.first().date })
                                 if (days.size > 1) ExpandableDetails("另有 ${days.size - 1} 個交割日", "pending-more-${account.id}") {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        days.drop(1).forEach { day -> PendingSettlementLine(day, currentDate, awaiting.any { it.cashDate <= day.date }, thresholdMinor) }
+                                        days.drop(1).forEach { day -> PendingSettlementLine(day, currentDate, awaiting.any { it.cashDate <= day.date }) }
                                     }
                                 }
                             }
                         }
+                        byAccount[account.id]?.let { AccountFundingSummary(it, onForecast) }
                         val check = snapshot.planning.reconciliations.filter { it.accountId == account.id }.maxByOrNull { it.checkedAt }
                         val current = remember(snapshot, check, currentDate) { check?.let { Planning.isCurrent(snapshot, it) } ?: false }
                         HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.surfaceVariant)
@@ -181,7 +184,7 @@ internal fun AccountsScreen(snapshot: LedgerSnapshot, onAccount: (Account?) -> U
 }
 
 @Composable
-private fun PendingSettlementLine(day: PendingSettlement, today: java.time.LocalDate, hasUnconfirmed: Boolean, thresholdMinor: Long) {
+private fun PendingSettlementLine(day: PendingSettlement, today: java.time.LocalDate, hasUnconfirmed: Boolean) {
     val hidden = LocalAmountsHidden.current
     val net = when {
         hidden -> "待交割 ••••"
@@ -191,22 +194,28 @@ private fun PendingSettlementLine(day: PendingSettlement, today: java.time.Local
     }
     Text("${LedgerDates.transactionLabel(day.date, today)}　$net", color = Paper, style = MaterialTheme.typography.bodyMedium)
     val after = if (hidden) "••••" else if (hasUnconfirmed) "待確認台幣款項" else "${money(day.balanceAfterMinor)} 元"
-    val low = day.balanceAfterMinor < thresholdMinor.toBigInteger()
-    val insufficient = day.balanceAfterMinor.signum() < 0
-    val tint = when {
-        hidden -> Muted
-        hasUnconfirmed -> Accent
-        insufficient -> Coral
-        low -> Caution
-        else -> Mint
-    }
-    Text("交割後預估 $after", color = tint, style = MaterialTheme.typography.titleSmall)
-    if (!hidden && !hasUnconfirmed) {
-        val status = when {
-            insufficient -> "交割不足 ${money(-day.balanceAfterMinor)} 元"
-            low -> "低於安全餘額 ${money(thresholdMinor.toBigInteger() - day.balanceAfterMinor)} 元"
-            else -> "達安全餘額"
+    Text("交割後預估 $after", color = Muted, style = MaterialTheme.typography.titleSmall)
+}
+
+@Composable
+private fun AccountFundingSummary(days: List<AccountForecastDay>, onForecast: (() -> Unit)?) {
+    val day = CashForecast.warning(days) ?: days.filter { it.items.any { item -> item.isSettlement } }
+        .minByOrNull { it.date } ?: return
+    val first = CashForecast.firstShortfall(days)
+    val hidden = LocalAmountsHidden.current
+    val action = if (onForecast == null) Modifier else Modifier.clickable(onClickLabel = "查看預計收付", onClick = onForecast)
+    Row(Modifier.fillMaxWidth().then(action).testTag("account-funding-${day.accountId}")
+        .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("7 天保守預估 · ${day.date.monthValue}/${day.date.dayOfMonth}", color = Muted, style = MaterialTheme.typography.labelSmall)
+            Text(day.status(hidden), color = day.tint(), style = MaterialTheme.typography.titleSmall)
+            if (first != null && first.date < day.date)
+                Text("最早不足 · ${first.date.monthValue}/${first.date.dayOfMonth}", color = Coral, style = MaterialTheme.typography.bodySmall)
+            if (!day.unknown && days.any { it.unknown })
+                Text("另有交割款待確認", color = Caution, style = MaterialTheme.typography.bodySmall)
+            if (!hidden && !day.unknown && day.conservativeMinor.signum() >= 0)
+                Text("已知款項扣後剩 NT$ ${money(day.conservativeMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
         }
-        Text(status, color = tint, style = MaterialTheme.typography.bodySmall)
+        if (onForecast != null) Icon(Icons.Default.ChevronRight, null, tint = Muted)
     }
 }

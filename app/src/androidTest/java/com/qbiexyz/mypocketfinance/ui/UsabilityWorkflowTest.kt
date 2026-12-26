@@ -238,6 +238,45 @@ class UsabilityWorkflowTest {
         compose.onNodeWithTag("picker-major-飲食").performScrollTo().performClick()
         compose.onNodeWithTag("picker-minor-$id").performScrollTo().performClick()
     }
+    @Test fun choosingOneAccountManuallyOffersBalancesAndClearsThemWhenChangingAccounts() {
+        nav("交易")
+        fun choose(vararg ids: String) {
+            listItem("transactions-list", "transaction-filters").performClick()
+            compose.onNodeWithTag("account-filter").performScrollTo().performClick()
+            ids.forEach { compose.onNodeWithTag("filter-account-$it").performScrollTo().performClick() }
+            compose.onNodeWithTag("finish-filters").performClick()
+        }
+        choose("bank")
+        listItem("transactions-list", "running-balance-toggle").assertIsOff().performClick()
+        listItem("transactions-list", "transaction-row-split")
+        compose.onNodeWithTag("balance-after-split", useUnmergedTree = true).assertExists()
+        choose("bank", "cash")
+        listItem("transactions-list", "running-balance-toggle").assertIsOff()
+        choose("bank")
+        compose.onNodeWithTag("running-balance-toggle").assertDoesNotExist()
+        assertEquals(emptyList<String>(), SnapshotChecks.compare(fixture, read()))
+    }
+
+    @Test fun weeklyNotificationOpensTheNamedWeekWithoutExposingAmountsOrChangingTransactions() {
+        val monday = com.qbiexyz.mypocketfinance.ai.FinancialAdvisor.mondayOf(
+            java.time.LocalDate.now(com.qbiexyz.mypocketfinance.planning.ReviewClock.zone)).minusWeeks(1)
+        val weekly = com.qbiexyz.mypocketfinance.planning.WeeklyReview(context)
+        val notice = weekly.notification(monday)
+        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, notice.visibility)
+        assertEquals("weekly-review", notice.channelId)
+        for (view in listOf(notice, requireNotNull(notice.publicVersion))) {
+            val text = view.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString()
+            assertTrue(text.contains("回顧"))
+            assertFalse(text.any { it.isDigit() })
+        }
+        scenario!!.onActivity { notice.contentIntent.send() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("review-week-period").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("review-week-period").assertTextContains("$monday ～ ${monday.plusDays(6)}", substring = true)
+        compose.onNodeWithTag("weekly-settings").performClick()
+        compose.onNodeWithTag("weekly-switch").assertIsDisplayed()
+        assertEquals(emptyList<String>(), SnapshotChecks.compare(fixture, read()))
+    }
+
     private fun read() = runBlocking { repository.snapshot() }
     private fun waitRows(count: Int) { compose.waitUntil(15_000) { read().transactions.size == count }; compose.waitForIdle() }
     private fun nav(label: String) { compose.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick(); compose.waitForIdle() }

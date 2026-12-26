@@ -23,7 +23,7 @@ internal fun AccountEditor(snapshot: LedgerSnapshot, original: Account?, busy: B
     var name by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
     val defaultKind = original?.kind ?: AccountKind.BANK.takeIf { it in allowedKinds } ?: allowedKinds.first()
     var kind by rememberSaveable { mutableStateOf(defaultKind) }
-    var opening by rememberSaveable { mutableStateOf(Ledger.formatAmount(original?.openingMinor ?: 0)) }
+    var opening by rememberSaveable { mutableStateOf(Ledger.inputAmount(original?.openingMinor ?: 0)) }
     var error by remember { mutableStateOf<String?>(null) }
     var archiveConfirm by remember { mutableStateOf(false) }
     var openingConfirm by remember { mutableStateOf<Account?>(null) }
@@ -62,7 +62,7 @@ internal fun AccountEditor(snapshot: LedgerSnapshot, original: Account?, busy: B
         }
     }
     openingConfirm?.let { account ->
-        AlertDialog(onDismissRequest = { if (!busy) openingConfirm = null }, title = { Text("確認更改期初金額？") }, text = { Text("「${account.name}」的期初金額將從 NT$ ${moneyFormatter()(original?.openingMinor ?: 0)} 改成 NT$ ${moneyFormatter()(account.openingMinor)}。\n\n這會改變目前餘額；不會修改任何交易。") }, confirmButton = { TextButton(enabled = !busy, onClick = { openingConfirm = null; onSave(account) }) { Text("確認更改") } }, dismissButton = { TextButton(enabled = !busy, onClick = { openingConfirm = null }) { Text("取消") } })
+        AlertDialog(onDismissRequest = { if (!busy) openingConfirm = null }, title = { Text("確認更改期初金額？") }, text = { Text("「${account.name}」的期初金額將從 NT$ ${exactMoneyFormatter()(original?.openingMinor ?: 0)} 改成 NT$ ${exactMoneyFormatter()(account.openingMinor)}。\n\n這會改變目前餘額；不會修改任何交易。") }, confirmButton = { TextButton(enabled = !busy, onClick = { openingConfirm = null; onSave(account) }) { Text("確認更改") } }, dismissButton = { TextButton(enabled = !busy, onClick = { openingConfirm = null }) { Text("取消") } })
     }
     if (archiveConfirm && original != null) AlertDialog(onDismissRequest = { if (!busy) archiveConfirm = false }, title = { Text(if (original.archived) "重新啟用帳戶？" else "封存帳戶？") }, text = { Text(if (original.archived) "「${original.name}」將重新出現在記帳選單。" else "歷史交易與餘額會保留，但新增交易不再提供此帳戶。之後可重新啟用。") }, confirmButton = { TextButton(enabled = !busy, onClick = { archiveConfirm = false; onSave(original.copy(archived = !original.archived)) }) { Text("確認") } }, dismissButton = { TextButton(enabled = !busy, onClick = { archiveConfirm = false }) { Text("取消") } })
 }

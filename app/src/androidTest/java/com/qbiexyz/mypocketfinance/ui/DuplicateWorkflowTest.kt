@@ -62,7 +62,7 @@ class DuplicateWorkflowTest {
         copy()
         screenshot("duplicate-draft")
         compose.onNodeWithTag("entry-title").assertTextContains("複製餐飲")
-        compose.onNodeWithTag("entry-amount").assertTextContains("123.00")
+        compose.onNodeWithTag("entry-amount").assertTextContains("123")
         compose.onNodeWithTag("entry-date").performScrollTo().assert(hasAnyDescendant(hasText(today().toString())))
         compose.onNodeWithTag("entry-note").assertTextContains("保留備註")
         assertEquals(fixture.transactions.toSet(), ledger().transactions.toSet())
@@ -190,8 +190,8 @@ class DuplicateWorkflowTest {
         longPress("split")
         compose.onNodeWithTag("quick-refund-transaction").performClick()
         compose.onNodeWithTag("refund-view-original").assertTextContains("舊拆分", substring = true)
-        compose.onNodeWithTag("refund-part-a").assertTextContains("70.00")
-        compose.onNodeWithTag("refund-part-b").assertTextContains("30.00")
+        compose.onNodeWithTag("refund-part-a").assertTextContains("70")
+        compose.onNodeWithTag("refund-part-b").assertTextContains("30")
         assertEquals(fixture.transactions.toSet(), ledger().transactions.toSet())
     }
 

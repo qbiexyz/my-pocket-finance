@@ -46,6 +46,7 @@ internal fun PlanningScreen(
     notificationsEnabled: Boolean, onCopyBudgets: (String) -> Unit,
     onUndoSkip: (String, String) -> Unit = { _, _ -> },
     onBudgetTransactions: (MonthlyBudget) -> Unit = {},
+    focusRuleId: String? = null, focusDueDate: String? = null,
     onTransaction: (Transaction) -> Unit = {}
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -60,7 +61,8 @@ internal fun PlanningScreen(
         feedback?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp).testTag("planning-feedback"), color = Coral, style = MaterialTheme.typography.bodySmall) }
         panelState.SaveableStateProvider(tab) {
             when (tab) {
-                0 -> RecurringPanel(snapshot, busy, feedback, onSaveRule, onConfirm, onSkip, onRequestNotifications, notificationsEnabled, onUndoSkip, onTransaction)
+                0 -> RecurringPanel(snapshot, busy, feedback, onSaveRule, onConfirm, onSkip, onRequestNotifications,
+                    notificationsEnabled, onUndoSkip, onTransaction, focusRuleId, focusDueDate)
                 1 -> BudgetsPanel(snapshot, busy, feedback, onSaveBudget, onDeleteBudget, onCopyBudgets, onBudgetTransactions)
                 2 -> GoalsPanel(snapshot, busy, feedback, onSaveGoal, onAllocate, onDeleteGoal)
             }

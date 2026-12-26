@@ -15,21 +15,23 @@ import java.time.LocalDate
 @Composable
 internal fun UsSettlementSheet(
     snapshot: LedgerSnapshot, accountId: String, today: LocalDate, busy: Boolean, feedback: String?,
-    onClose: () -> Unit, onConfirm: (List<UsSettlementConfirmation>) -> Unit
+    onClose: () -> Unit, requestedDate: String? = null, onConfirm: (List<UsSettlementConfirmation>) -> Unit
 ) {
     val cutoff = today.toString()
     val pending = remember(snapshot.investments, accountId, cutoff) {
         snapshot.investments.filter { it.bankAccountId == accountId && it.awaitingTwdSettlement && it.date <= cutoff }
             .sortedWith(compareBy<InvestmentEvent> { it.settlementDate == null }.thenBy { it.settlementDate }.thenBy { it.date })
     }
-    val groups = remember(pending) { pending.groupBy { it.settlementDate.orEmpty() } }
+    val groups = remember(pending, requestedDate) {
+        pending.sortedBy { it.settlementDate.orEmpty() != requestedDate }.groupBy { it.settlementDate.orEmpty() }
+    }
     var amounts by rememberSaveable(accountId) { mutableStateOf(linkedMapOf<String, String>()) }
     var dates by rememberSaveable(accountId) { mutableStateOf(linkedMapOf<String, String>()) }
     var picking by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val entered = pending.filter { !amounts[it.id].isNullOrBlank() }
     val hidden = LocalAmountsHidden.current
-    val format = moneyFormatter()
+    val format = exactMoneyFormatter()
     val close = rememberFormClose(entered.isNotEmpty(), busy, onClose)
 
     LaunchedEffect(pending) {
@@ -68,6 +70,7 @@ internal fun UsSettlementSheet(
         val dismiss = inputDismissAction()
         for ((group, trades) in groups) key(group) {
             PlanningCard {
+                if (group == requestedDate) ForecastSelection("資金預估所選交割", "settlement-focus-$group")
                 val label = when {
                     trades.all { it.kind == InvestmentKind.BUY } -> "扣款日"
                     trades.all { it.kind == InvestmentKind.SELL } -> "入帳日"

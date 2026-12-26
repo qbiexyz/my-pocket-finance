@@ -37,11 +37,11 @@ object AnalysisWorkbook {
                         val limit = prior.atDay(minOf(days, prior.lengthOfMonth())).toString()
                         LedgerInsights.totals(rows.filter { it.date <= limit })
                     } else monthly[prior]
-                    row(month.toString(), asOf, totals.count, money(totals.incomeMinor), money(totals.grossExpenseMinor), money(totals.refundMinor),
-                        money(totals.expenseMinor), money(totals.netMinor), money(totals.transferMinor), money(totals.repaymentMinor),
-                        ratio(totals.netMinor, totals.incomeMinor), money(totals.expenseMinor).divide(days.toBigDecimal(), 2, HALF_UP), days,
-                        previous?.let { money(totals.incomeMinor) - money(it.incomeMinor) },
-                        previous?.let { money(totals.expenseMinor) - money(it.expenseMinor) })
+                    row(month.toString(), asOf, totals.count, twd(totals.incomeMinor), twd(totals.grossExpenseMinor), twd(totals.refundMinor),
+                        twd(totals.expenseMinor), twd(totals.netMinor), twd(totals.transferMinor), twd(totals.repaymentMinor),
+                        ratio(totals.netMinor, totals.incomeMinor), WorkbookTwd(money(totals.expenseMinor).divide(days.toBigDecimal(), 8, HALF_UP)), days,
+                        previous?.let { WorkbookTwd(money(totals.incomeMinor) - money(it.incomeMinor)) },
+                        previous?.let { WorkbookTwd(money(totals.expenseMinor) - money(it.expenseMinor)) })
                 }
             }
             val categories = snapshot.categories.associateBy { it.id }
@@ -66,7 +66,7 @@ object AnalysisWorkbook {
                         }
                         row(numbers.getValue(tx.id), LocalDate.parse(tx.date), typeName(tx.type), tx.title, part.title,
                             category?.major, category?.minor, accounts[tx.fromAccountId], accounts[tx.toAccountId],
-                            money(part.amountMinor), money(impact), numbers[tx.refundedTransactionId], charge?.currency,
+                            twd(part.amountMinor), twd(impact), numbers[tx.refundedTransactionId], charge?.currency,
                             money(charge?.originalMinor), charge?.let { if (it.confirmed) "已核對" else "估算" },
                             key, keys.id("P", key + part.id), index + 1, parts.size, parent, parent?.let { keys.id("P", it + part.id) },
                             accountKeys[tx.fromAccountId], accountKeys[tx.toAccountId], tx.foreignCard?.statementMonth)
@@ -80,7 +80,7 @@ object AnalysisWorkbook {
                 val unresolved = snapshot.investments.filter { it.date <= asOf.toString() && it.awaitingTwdSettlement }
                     .groupingBy { it.bankAccountId }.eachCount()
                 for (account in LedgerInsights.preferredAccounts(snapshot.accounts)) {
-                    val balance = money(balances.getValue(account.id))
+                    val balance = twd(balances.getValue(account.id))
                     val credit = account.kind == AccountKind.CREDIT
                     val bank = account.kind == AccountKind.BANK
                     val days = forecasts[account.id]
@@ -93,12 +93,12 @@ object AnalysisWorkbook {
                     }
                     row(asOf, account.name, type, if (account.archived) "封存" else "使用中",
                         balance.takeUnless { credit }, balance.takeIf { credit }, accountKeys[account.id],
-                        money(unsettled), if (bank) unresolved[account.id] ?: 0 else null,
-                        money(days?.sumOf { it.netMinor }), money(days?.lastOrNull()?.balanceMinor), days?.lastOrNull()?.date,
-                        low?.date, money(low?.conservativeMinor), money(low?.knownGapMinor), money(low?.safetyGapMinor),
-                        low?.overdue?.count, money(low?.overdue?.amountMinor), money(low?.overdueGapMinor))
+                        twd(unsettled), if (bank) unresolved[account.id] ?: 0 else null,
+                        twd(days?.sumOf { it.netMinor }), twd(days?.lastOrNull()?.balanceMinor), days?.lastOrNull()?.date,
+                        low?.date, twd(low?.conservativeMinor), twd(low?.knownGapMinor), twd(low?.safetyGapMinor),
+                        low?.overdue?.count, twd(low?.overdue?.amountMinor), twd(low?.overdueGapMinor))
                 }
-                if (portfolio.brokerCashMinor != 0L) row(asOf, "券商現金", "券商現金", null, money(portfolio.brokerCashMinor),
+                if (portfolio.brokerCashMinor != 0L) row(asOf, "券商現金", "券商現金", null, twd(portfolio.brokerCashMinor),
                     null, "BROKER", null, null, null, null, null, null, null, null, null, null, null, null)
             }
             sheet(listOf("截至日期", "市場", "代號", "名稱", "持有股數", "持股成本 TWD", "估計市值 TWD", "未實現損益 TWD",
@@ -108,9 +108,9 @@ object AnalysisWorkbook {
                 for (p in portfolio.positions.sortedBy { it.symbol }) {
                     val us = p.us
                     val stats = p.stats
-                    row(asOf, if (us == null) "台股" else "美股", p.symbol, p.name, p.shares, money(p.costMinor),
-                        money(p.marketValueMinor), money(p.unrealizedMinor), money(p.realizedMinor), money(p.dividendsMinor),
-                        money(p.totalGainMinor), if (us == null) "TWD" else "USD", money(p.priceMinor ?: us?.priceUsdMinor),
+                    row(asOf, if (us == null) "台股" else "美股", p.symbol, p.name, p.shares, twd(p.costMinor),
+                        twd(p.marketValueMinor), twd(p.unrealizedMinor), twd(p.realizedMinor), twd(p.dividendsMinor),
+                        twd(p.totalGainMinor), if (us == null) "TWD" else "USD", money(p.priceMinor ?: us?.priceUsdMinor),
                         p.priceDate?.let(LocalDate::parse), p.priceSource, us?.usdTwdRate?.toBigDecimal(),
                         us?.rateDate?.let(LocalDate::parse), money(us?.totalPriceGainUsdMinor), us?.pendingCount,
                         stats.avgPrice, stats.avgCostTwd, stats.returnPercent?.let { WorkbookRatio(it.movePointLeft(2)) },
@@ -164,10 +164,10 @@ object AnalysisWorkbook {
                     }
                     row(day, kind, market, e.symbol, e.name.ifBlank { names[e.symbol].orEmpty() }, e.shares.takeIf { trade },
                         (if (e.us == null) "TWD" else "USD").takeIf { trade }, money(e.priceMinor.takeIf { trade }),
-                        money(gross), money(e.feeMinor.takeIf { domesticTrade }),
-                        money(e.taxMinor.takeIf { domesticTrade }), e.bankAccountId?.let(accounts::get) ?: "券商現金",
-                        cashDay, status, if (e.awaitingTwdSettlement) null else money(Investments.settlementMinor(e)),
-                        money(e.amountMinor.takeIf { dividend }), money(e.us?.grossDividendUsdMinor), money(e.us?.withholdingUsdMinor),
+                        if (domesticTrade) twd(gross) else money(gross), twd(e.feeMinor.takeIf { domesticTrade }),
+                        twd(e.taxMinor.takeIf { domesticTrade }), e.bankAccountId?.let(accounts::get) ?: "券商現金",
+                        cashDay, status, if (e.awaitingTwdSettlement) null else twd(Investments.settlementMinor(e)),
+                        twd(e.amountMinor.takeIf { dividend }), money(e.us?.grossDividendUsdMinor), money(e.us?.withholdingUsdMinor),
                         keys.id("I", e.id), accountKeys[e.bankAccountId] ?: "BROKER", implied, basis, forecastDates[e.id])
                 }
             }
@@ -186,7 +186,9 @@ object AnalysisWorkbook {
 
 internal fun money(minor: Long): BigDecimal = BigDecimal.valueOf(minor, 2)
 internal fun money(minor: Long?): BigDecimal? = minor?.let { money(it) }
-internal fun money(minor: BigInteger?): BigDecimal? = minor?.let { BigDecimal(it, 2) }
+internal fun twd(minor: Long): WorkbookTwd = WorkbookTwd(money(minor))
+internal fun twd(minor: Long?): WorkbookTwd? = minor?.let { twd(it) }
+internal fun twd(minor: BigInteger?): WorkbookTwd? = minor?.let { WorkbookTwd(BigDecimal(it, 2)) }
 
 internal fun ratio(numerator: Long?, denominator: Long?): WorkbookRatio? =
     if (numerator == null || denominator == null || denominator <= 0) null else

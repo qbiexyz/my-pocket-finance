@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.core.*
+import java.time.LocalDate
 import java.time.YearMonth
 import java.util.UUID
 
@@ -28,7 +29,7 @@ internal fun RecurringPanel(
     snapshot: LedgerSnapshot, busy: Boolean, feedback: String?, onSave: (RecurringRule) -> Unit,
     onConfirm: (String, String, Long, String) -> Unit, onSkip: (String, String) -> Unit,
     onRequestNotifications: () -> Unit, notificationsEnabled: Boolean, onUndoSkip: (String, String) -> Unit,
-    onTransaction: (Transaction) -> Unit
+    onTransaction: (Transaction) -> Unit, focusRuleId: String? = null, focusDueDate: String? = null
 ) {
     val format = moneyFormatter()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
@@ -55,8 +56,23 @@ internal fun RecurringPanel(
             Planning.pending(snapshot, currentDate.plusDays(7)).partition { it.dueDate <= currentDate.toString() }
         }
     }
-    val due = schedule.map { it.first }
-    val upcoming = schedule.getOrNull()?.second.orEmpty()
+    val selected = remember(schedule, snapshot, currentDate, focusRuleId, focusDueDate) {
+        if (focusRuleId == null || focusDueDate == null) return@remember null
+        val date = runCatching { LocalDate.parse(focusDueDate) }.getOrNull() ?: return@remember null
+        if (date > currentDate.plusDays(7)) return@remember null
+        val (due, upcoming) = schedule.getOrNull() ?: return@remember null
+        (due + upcoming).firstOrNull { it.rule.id == focusRuleId && it.dueDate == focusDueDate }
+            // A long overdue list may have pushed the selected date past the display limit.
+            ?: if (due.size + upcoming.size == 200) runCatching {
+                Planning.pending(snapshot, date, from = date, limit = snapshot.planning.rules.size)
+                    .firstOrNull { it.rule.id == focusRuleId }
+            }.getOrNull() else null
+    }
+    val due = schedule.map { (pending, _) ->
+        if (selected == null || selected.dueDate > currentDate.toString()) pending
+        else (listOf(selected) + (pending - selected)).take(200)
+    }
+    val upcoming = schedule.getOrNull()?.second.orEmpty().filterNot { it == selected }
     val nextDates = remember(snapshot) { runCatching { Planning.nextOccurrences(snapshot) } }
     LaunchedEffect(snapshot.planning.occurrences, skipping, skipSubmitted) {
         skipping?.let { item ->
@@ -73,11 +89,20 @@ internal fun RecurringPanel(
         }
     }
     LazyColumn(Modifier.testTag("recurring-list"), contentPadding = PaddingValues(20.dp, 20.dp, 20.dp, 100.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (selected != null && selected.dueDate > currentDate.toString()) item(key = "selected-upcoming") {
+            PlanningCard(compact = true) {
+                ForecastSelection("資金預估所選期次 · 尚未到期", "recurring-focus-${selected.rule.id}-${selected.dueDate}")
+                UpcomingRows(listOf(selected), currentDate)
+                Text(snapshot.accounts.find { it.id == selected.rule.accountId }?.name.orEmpty(),
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         item { Text("待確認${due.getOrNull()?.size?.let { "（${if (it == 200) "200+" else it}）" }.orEmpty()}", Modifier.testTag("recurring-pending-heading"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
         due.fold(onSuccess = { pending ->
             if (pending.isEmpty()) item { Text("目前沒有到期項目。", color = Muted) }
             items(pending, key = { "due-${it.rule.id}-${it.dueDate}" }) { item ->
                 PlanningCard("due-${item.rule.id}-${item.dueDate}") {
+                    if (item == selected) ForecastSelection("資金預估所選期次", "recurring-focus-${item.rule.id}-${item.dueDate}")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(item.rule.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                         val late = item.dueDate < currentDate.toString()
@@ -91,7 +116,7 @@ internal fun RecurringPanel(
                     }
                 }
             }
-            if (pending.size == 200) item { Text("先顯示最早的 200 筆；處理後會繼續顯示後續待確認項目。", color = Muted, style = MaterialTheme.typography.bodySmall) }
+            if (pending.size == 200) item { Text("先顯示 200 筆，處理後會繼續顯示後續待確認項目。", color = Muted, style = MaterialTheme.typography.bodySmall) }
         }, onFailure = { item { Text(it.message ?: "無法讀取待確認項目", color = Coral) } })
         if (upcoming.isNotEmpty()) item {
             PlanningCard("recurring-upcoming", compact = true) {
@@ -210,7 +235,7 @@ private fun RuleEditor(snapshot: LedgerSnapshot, original: RecurringRule?, busy:
     var step by rememberSaveable { mutableIntStateOf(0) }
     var title by rememberSaveable { mutableStateOf(original?.title.orEmpty()) }
     var type by rememberSaveable { mutableStateOf(original?.type ?: TransactionType.EXPENSE) }
-    var amount by rememberSaveable { mutableStateOf(original?.amountMinor?.let(Ledger::formatAmount).orEmpty()) }
+    var amount by rememberSaveable { mutableStateOf(original?.amountMinor?.let(Ledger::inputAmount).orEmpty()) }
     var accountId by rememberSaveable { mutableStateOf(original?.accountId) }
     var categoryId by rememberSaveable { mutableStateOf(original?.categoryId) }
     var start by rememberSaveable { mutableStateOf(initialStart) }
@@ -312,7 +337,7 @@ private fun ConfirmRecurringEditor(
     snapshot: LedgerSnapshot, item: DueOccurrence, busy: Boolean, feedback: String?,
     onClose: () -> Unit, onConfirm: (String, String, Long, String) -> Unit, onSkip: (String, String) -> Unit
 ) {
-    var amount by rememberSaveable(item.rule.id, item.dueDate) { mutableStateOf(Ledger.formatAmount(item.rule.amountMinor)) }
+    var amount by rememberSaveable(item.rule.id, item.dueDate) { mutableStateOf(Ledger.inputAmount(item.rule.amountMinor)) }
     var date by rememberSaveable(item.rule.id, item.dueDate) { mutableStateOf(item.dueDate) }
     var error by remember { mutableStateOf<String?>(null) }
     var errorField by remember { mutableIntStateOf(0) }

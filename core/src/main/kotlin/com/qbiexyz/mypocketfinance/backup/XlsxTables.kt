@@ -10,7 +10,9 @@ import java.util.zip.ZipOutputStream
 
 /** Excel percentages are numeric fractions. Keep them distinct from monetary values with the same scale. */
 internal data class WorkbookRatio(val fraction: BigDecimal)
-internal data class WorkbookEstimate(val amount: BigDecimal)
+
+/** Whole-dollar display style, with the unrounded numeric amount saved in each cell. */
+internal data class WorkbookTwd(val amount: BigDecimal)
 
 /** Writes the small subset of SpreadsheetML used by the analysis workbook, directly into a ZIP stream. */
 internal class XlsxTables private constructor(
@@ -135,16 +137,16 @@ internal class XlsxTables private constructor(
                             number(ref, serial.toString(), 3)
                         }
                     }
-                    is Int, is Long, is BigDecimal, is WorkbookRatio, is WorkbookEstimate -> {
+                    is Int, is Long, is BigDecimal, is WorkbookRatio, is WorkbookTwd -> {
                         val decimal = when (value) {
                             is WorkbookRatio -> value.fraction
-                            is WorkbookEstimate -> value.amount
+                            is WorkbookTwd -> value.amount
                             is BigDecimal -> value
                             else -> BigDecimal(value.toString())
                         }
                         val style = when {
                             value is WorkbookRatio -> 4
-                            value is WorkbookEstimate -> 6
+                            value is WorkbookTwd -> 6
                             decimal.scale() == 4 -> 5
                             decimal.scale() == 2 -> 2
                             else -> 0

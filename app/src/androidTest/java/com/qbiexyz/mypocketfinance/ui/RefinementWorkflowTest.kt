@@ -65,7 +65,7 @@ class RefinementWorkflowTest {
         compose.onNodeWithTag("save-transaction").performClick()
         compose.onNodeWithTag("duplicate-cancel").performClick()
         compose.onNodeWithTag("entry-title").assertTextContains("測試餐飲").performTextReplacement("另一筆餐飲")
-        compose.onNodeWithTag("entry-amount").assertTextContains("100.00")
+        compose.onNodeWithTag("entry-amount").assertTextContains("100")
         compose.onNodeWithTag("save-transaction").performClick()
         waitRows(3)
         assertEquals(expense, read().transactions.single { it.id == expense.id })

@@ -4,6 +4,15 @@ import kotlin.test.*
 import java.time.YearMonth
 
 class ExpensePaletteTest {
+    @Test fun visibleColorsResolveWrapCollisionsRegardlessOfRank() {
+        val preferred = mapOf("飲食" to 0, "家用" to 1, "旅遊" to 0)
+        val keys = preferred.keys.toList()
+        val colors = ExpensePalette.visible(preferred, keys, 3)
+        assertEquals(setOf(0, 1, 2), colors.values.toSet())
+        assertEquals(1, colors.getValue("家用"))
+        assertEquals(colors, ExpensePalette.visible(preferred, keys.reversed(), 3))
+    }
+
     @Test fun categoryColorsSurviveRankChangesAndMissingMonthsIncludingArchivedCategories() {
         val categories = listOf(Category("food", "飲食", "餐飲"), Category("tea", "飲食", "飲料"),
             Category("old", "舊分類", "舊項目", archived = true), Category("ride", "交通", "車資"))

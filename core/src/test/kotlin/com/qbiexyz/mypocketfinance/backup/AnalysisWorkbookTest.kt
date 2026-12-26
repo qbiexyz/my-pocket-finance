@@ -21,7 +21,7 @@ class AnalysisWorkbookTest {
         val overview = files.getValue("xl/worksheets/sheet6.xml")
         val history = files.getValue("xl/worksheets/sheet8.xml")
         assertContains(overview, """<c r="B2" s="6"><v>1000.56</v></c>""")
-        assertContains(overview, """<c r="B3" s="2"><v>1000.56</v></c>""")
+        assertContains(overview, """<c r="B3" s="6"><v>1000.56</v></c>""")
         assertContains(history, """<c r="B2" s="6"><v>1000.56</v></c>""")
         assertContains(files.getValue("xl/styles.xml"), """<xf numFmtId="3"""")
     }
@@ -55,6 +55,17 @@ class AnalysisWorkbookTest {
         assertEquals(day["S2"], balance["P2"])
     }
 
+    @Test fun dailySpendingDoesNotRoundToCentsBeforeExcelDisplaysWholeDollars() {
+        val meal = Category("meal", "飲食", "午餐")
+        val expense = Transaction("e", "2026-02-01", TransactionType.EXPENSE, "餐點", 2_099L,
+            fromAccountId = bank.id, categoryId = meal.id)
+        val ledger = LedgerSnapshot(accounts = listOf(bank), categories = listOf(meal), transactions = listOf(expense))
+        val files = unzip(AnalysisWorkbook.encode(ledger, asOf.plusDays(1)))
+        val monthly = files.getValue("xl/worksheets/sheet1.xml")
+        assertContains(monthly, """<c r="G2" s="6"><v>20.99</v></c>""")
+        assertContains(monthly, """<c r="L2" s="6"><v>10.49500000</v></c>""")
+    }
+
     @Test fun splitRefundAndTransfersMatchMonthlyTotalsWithoutLeakingPrivateFields() {
         val meal = Category("meal-private-id", "飲食", "午餐")
         val drink = Category("drink-private-id", "飲食", "飲料")
@@ -77,9 +88,9 @@ class AnalysisWorkbookTest {
         assertEquals("-4.50", monthly["G3"])
         assertEquals("4.50", monthly["H3"])
         assertEquals("0.87750000", monthly["K2"])
-        assertEquals("0.79", monthly["L2"])
+        assertEquals("0.79032258", monthly["L2"])
         assertNull(monthly["K3"])
-        assertEquals("-4.50", monthly["L3"])
+        assertEquals("-4.50000000", monthly["L3"])
         assertEquals("1", monthly["M3"])
         assertEquals("0.00", monthly["N3"]) // January 1 only, not the later salary
         assertEquals("-4.50", monthly["O3"])
@@ -175,8 +186,14 @@ class AnalysisWorkbookTest {
         val events = listOf(paid, tw, us, sell, tw.copy(id = "future", date = "2026-01-15", settlementDate = null),
             InvestmentEvent("deposit", "2026-01-07", InvestmentKind.DEPOSIT, amountMinor = 5000, bankAccountId = bank.id),
             InvestmentEvent("q", "2026-01-09", InvestmentKind.QUOTE, "0050", priceMinor = 3500))
-        val rows = cells(unzip(AnalysisWorkbook.encode(LedgerSnapshot(accounts = listOf(bank), investments = events),
-            LocalDate.parse("2026-01-10"))), 5)
+        val files = unzip(AnalysisWorkbook.encode(LedgerSnapshot(accounts = listOf(bank), investments = events),
+            LocalDate.parse("2026-01-10")))
+        val rows = cells(files, 5)
+        val activity = files.getValue("xl/worksheets/sheet5.xml")
+        assertContains(activity, """<c r="H3" s="2"><v>31.12</v></c>""") // TWD price per share
+        assertContains(activity, """<c r="I3" s="6"><v>93.00</v></c>""") // TWD gross
+        assertContains(activity, """<c r="I4" s="2"><v>200.00</v></c>""") // USD gross
+        assertContains(activity, """<c r="R5" s="2"><v>0.30</v></c>""") // USD tax
         assertEquals(listOf("入金（銀行轉券商）", "買進", "買進", "配息", "賣出"), (2..6).map { rows["B$it"] })
         assertNull(rows["A7"])
         assertEquals("-50.00", rows["O2"])

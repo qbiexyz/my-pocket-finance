@@ -113,7 +113,7 @@ class LedgerEnhancementsTest {
         compose.onNodeWithTag("entry-apply-favorite").performClick()
         compose.onNodeWithTag("favorite-option-fav").assert(hasText("常用現金餐飲")).performClick()
         compose.onNodeWithContentDescription("付款帳戶").performScrollTo().assert(hasText("現金"))
-        field("金額").assertTextContains("123.00")
+        field("金額").assertTextContains("123")
     }
 
     @Test fun filtersTotalsAndCategoryNavigationUseSameRowsWithoutDoubleCounting() {

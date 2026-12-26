@@ -29,18 +29,18 @@ internal fun rememberForecast(snapshot: LedgerSnapshot, today: LocalDate, thresh
     }
 }
 
-private fun AccountForecastDay.status(hidden: Boolean): String = when {
+internal fun AccountForecastDay.status(hidden: Boolean): String = when {
     unknown && conservativeMinor.signum() < 0 -> if (hidden) "交割待確認 · 已知款項不足"
-        else "待確認 · 已知款項不足 NT$ ${money(-conservativeMinor)}"
+        else "待確認 · 已知款項不足 ${TwdDisplay.shortfall(knownGapMinor)}"
     unknown -> "交割金額待確認"
     conservativeMinor.signum() < 0 -> {
         val label = if (hasSettlement && items.all { it.isSettlement }) "預估交割不足" else "預估餘額不足"
-        if (hidden) label else "$label NT$ ${money(knownGapMinor)}"
+        if (hidden) label else "$label ${TwdDisplay.shortfall(knownGapMinor)}"
     }
-    possibleGapMinor.signum() > 0 -> if (hidden) "若仍應付，餘額可能不足" else "若仍應付，可能不足 NT$ ${money(possibleGapMinor)}"
+    possibleGapMinor.signum() > 0 -> if (hidden) "若仍應付，餘額可能不足" else "若仍應付，可能不足 ${TwdDisplay.shortfall(possibleGapMinor)}"
     warnLow -> {
         val label = if (items.any { it.isSettlement }) "可交割，低於安全餘額" else "低於安全餘額"
-        if (hidden) label else "$label NT$ ${money(requireNotNull(safetyGapMinor))}"
+        if (hidden) label else "$label ${TwdDisplay.shortfall(requireNotNull(safetyGapMinor))}"
     }
     hasSettlement -> "交割充足"
     else -> "預計收付"
@@ -65,11 +65,19 @@ private fun AccountForecastDay.settlementLabel(): String? {
     return "${prefix}交割$direction NT$ ${money(net.abs())}"
 }
 
-private fun AccountForecastDay.tint() = when {
+internal fun AccountForecastDay.tint() = when {
     conservativeMinor.signum() < 0 -> Coral
     unknown -> Accent
     risk > 0 -> Caution
     else -> Mint
+}
+
+@Composable
+internal fun ForecastSelection(label: String, tag: String, modifier: Modifier = Modifier) {
+    Surface(modifier = modifier.testTag(tag), shape = MaterialTheme.shapes.small, color = Accent.copy(alpha = .12f)) {
+        Text(label, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            color = Accent, style = MaterialTheme.typography.labelLarge)
+    }
 }
 
 @Composable
@@ -106,7 +114,7 @@ internal fun ForecastButton(snapshot: LedgerSnapshot, result: Result<List<Accoun
                             val detail = when {
                                 day.unknown -> null
                                 day.knownGapMinor.signum() > 0 && (day.safetyMinor ?: 0) > 0 ->
-                                    "補至安全餘額共需 NT$ ${money(requireNotNull(day.safetyGapMinor))}"
+                                    "補至安全餘額共需 ${TwdDisplay.shortfall(requireNotNull(day.safetyGapMinor))}"
                                 day.conservativeMinor.signum() >= 0 -> "已知款項扣後剩 NT$ ${money(day.conservativeMinor)}"
                                 else -> null
                             }
@@ -116,6 +124,12 @@ internal fun ForecastButton(snapshot: LedgerSnapshot, result: Result<List<Accoun
                         }
                         if (!day.unknown && days.any { it.unknown })
                             Text("另有交割款待確認", color = Caution, style = MaterialTheme.typography.bodySmall)
+                        val first = CashForecast.firstShortfall(days)
+                        if (first != null && first.date < day.date) {
+                            val name = snapshot.accounts.first { it.id == first.accountId }.name
+                            Text("最早不足 · ${first.date.monthValue}/${first.date.dayOfMonth} $name",
+                                color = Coral, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }
@@ -128,6 +142,9 @@ internal fun ForecastButton(snapshot: LedgerSnapshot, result: Result<List<Accoun
 internal fun ForecastSheet(
     snapshot: LedgerSnapshot, today: LocalDate, threshold: Long, onClose: () -> Unit,
     onCardStatement: ((String) -> Unit)? = null, onRecurring: (() -> Unit)? = null,
+    onBillOccurrence: ((String, String) -> Unit)? = null,
+    onRuleOccurrence: ((String, String) -> Unit)? = null,
+    onSettlementDate: ((String, String) -> Unit)? = null,
     onConfirm: (String) -> Unit
 ) {
     val result = rememberForecast(snapshot, today, threshold)
@@ -141,7 +158,7 @@ internal fun ForecastSheet(
             val names = snapshot.accounts.associate { it.id to it.name }
             for ((id, days) in all.groupBy { it.accountId }) {
                 if (days.none { it.showInDetails }) continue
-                ForecastMinimum(names.getValue(id), days, hidden, onRecurring)
+                ForecastMinimum(names.getValue(id), days, hidden, onRecurring, onRuleOccurrence)
             }
         }
         when {
@@ -178,7 +195,8 @@ internal fun ForecastSheet(
                         }
                         if (settlement || day.risk > 0)
                             Text(day.status(hidden), color = day.tint(), fontWeight = FontWeight.Medium)
-                        ForecastActions(day, snapshot, onCardStatement, onRecurring, onConfirm)
+                        ForecastActions(day, snapshot, onCardStatement, onRecurring, onConfirm,
+                            onBillOccurrence, onRuleOccurrence, onSettlementDate)
                     }
                 }
             }
@@ -189,22 +207,46 @@ internal fun ForecastSheet(
 @Composable
 private fun ForecastActions(
     day: AccountForecastDay, snapshot: LedgerSnapshot, onCardStatement: ((String) -> Unit)?,
-    onRecurring: (() -> Unit)?, onConfirm: (String) -> Unit
+    onRecurring: (() -> Unit)?, onConfirm: (String) -> Unit,
+    onBillOccurrence: ((String, String) -> Unit)?, onRuleOccurrence: ((String, String) -> Unit)?,
+    onSettlementDate: ((String, String) -> Unit)?
 ) {
-    if (day.items.any { it.isSettlement && it.executed && it.amountMinor == null }) {
+    val groups = day.items.filter { it.isSettlement && it.executed }.mapNotNull { it.settlementGroup }.distinct()
+    if (onSettlementDate != null) {
+        for (group in groups) {
+            TextButton(onClick = { onSettlementDate(day.accountId, group) },
+                modifier = Modifier.testTag("forecast-us-${day.accountId}-$group")) {
+                Text("核對美股交割 · ${group.ifEmpty { "日期待確認" }}")
+            }
+        }
+    } else if (groups.isNotEmpty()) {
         TextButton(onClick = { onConfirm(day.accountId) }) { Text("核對美股交割") }
     }
-    if (onCardStatement != null) {
+    if (onBillOccurrence != null || onCardStatement != null) {
         // Forecast bill sources end in :YYYY-MM. Account IDs need not be colon-free.
-        val cards = day.items.filter { it.kind == ForecastKind.BILL }.map { it.sourceId.substringBeforeLast(':') }.distinct()
-        for (id in cards) {
+        val bills = day.items.filter { it.kind == ForecastKind.BILL }
+        for (bill in bills) {
+            val id = bill.sourceId.substringBeforeLast(':')
+            val month = bill.sourceId.substringAfterLast(':')
             val card = snapshot.accounts.find { it.id == id && it.kind == AccountKind.CREDIT } ?: continue
-            TextButton(onClick = { onCardStatement(id) }, modifier = Modifier.testTag("forecast-card-$id-${day.date}")) {
-                Text("核對${card.name}帳單")
+            val suffix = if (bills.size == 1) "" else "-$month"
+            TextButton(onClick = {
+                if (onBillOccurrence != null) onBillOccurrence(id, month) else onCardStatement?.invoke(id)
+            }, modifier = Modifier.testTag("forecast-card-$id-${day.date}$suffix")) {
+                Text("核對${card.name}帳單 · $month")
             }
         }
     }
-    if (onRecurring != null && day.items.any { it.kind == ForecastKind.RECURRING }) {
+    val rules = day.items.filter { it.kind == ForecastKind.RECURRING }
+    if (onRuleOccurrence != null) {
+        for (item in rules) {
+            val suffix = if (rules.size == 1) "" else "-${item.sourceId}"
+            TextButton(onClick = { onRuleOccurrence(item.sourceId, day.date.toString()) },
+                modifier = Modifier.testTag("forecast-recurring-${day.accountId}-${day.date}$suffix")) {
+                Text((if (day.openingDay) "核對" else "查看") + item.label)
+            }
+        }
+    } else if (onRecurring != null && rules.isNotEmpty()) {
         TextButton(onClick = onRecurring, modifier = Modifier.testTag("forecast-recurring-${day.accountId}-${day.date}")) {
             Text(if (day.openingDay) "核對固定收支" else "查看固定收支")
         }
@@ -212,28 +254,51 @@ private fun ForecastActions(
 }
 
 @Composable
-private fun ForecastMinimum(name: String, days: List<AccountForecastDay>, hidden: Boolean, onRecurring: (() -> Unit)?) {
+private fun ForecastMinimum(
+    name: String, days: List<AccountForecastDay>, hidden: Boolean, onRecurring: (() -> Unit)?,
+    onRuleOccurrence: ((String, String) -> Unit)?
+) {
     val low = days.minBy { it.conservativeMinor }
     val exposure = days.maxBy { it.possibleGapMinor }
+    // A small opening balance before a credit alone does not require a top-up.
+    val safetyGap = days.asSequence()
+        .filter { it.showInDetails && !it.unknown && (it.safetyMinor ?: 0L) > 0 && (it.warnLow || it.knownGapMinor.signum() > 0) }
+        .mapNotNull { it.safetyGapMinor }.maxOrNull()
     fun show(value: java.math.BigInteger) = if (hidden) "••••" else money(value)
+    fun gap(value: java.math.BigInteger) = if (hidden) "••••" else TwdDisplay.shortfall(value)
     PlanningCard("forecast-minimum-${low.accountId}", compact = true) {
         Text("$name · ${low.date.monthValue}/${low.date.dayOfMonth} 最低保守餘額 NT$ ${show(low.conservativeMinor)}",
             color = if (low.knownGapMinor.signum() > 0) Coral else Paper, fontWeight = FontWeight.SemiBold)
+        CashForecast.firstShortfall(days)?.takeIf { it.date < low.date }?.let {
+            Text("最早不足 ${it.date} · ${it.status(hidden)}", color = Coral, style = MaterialTheme.typography.bodySmall)
+        }
         if (days.any { it.unknown }) Text("有交割款待確認，僅列已知金額。", color = Caution, style = MaterialTheme.typography.bodySmall)
         val amounts = buildList {
-            if (low.knownGapMinor.signum() > 0) add("補足缺口 ${show(low.knownGapMinor)}")
-            low.safetyGapMinor?.takeIf { it.signum() > 0 && low.safetyMinor != 0L }?.let { add("補至安全餘額共需 ${show(it)}") }
+            if (low.knownGapMinor.signum() > 0) add("補足缺口 ${gap(low.knownGapMinor)}")
+            safetyGap?.let { add("補至安全餘額共需 ${gap(it)}") }
         }
         if (amounts.isNotEmpty()) Text(amounts.joinToString(" · "), color = Caution, style = MaterialTheme.typography.bodySmall)
         if (low.overdue.count > 0) {
-            Text("逾期固定支出 ${low.overdue.count} 筆，合計 ${show(low.overdue.amountMinor)}，尚未扣除。若仍應付，缺口 ${show(low.overdueGapMinor)}。",
+            val consequence = when {
+                low.overdueGapMinor.signum() > 0 -> "若仍應付，缺口 ${gap(low.overdueGapMinor)}。"
+                days.any { it.unknown } -> "交割款待確認。"
+                exposure.unverifiedCardMinor.signum() > 0 -> "仍有卡費待核對。"
+                else -> "若仍應付，預估餘額足夠。"
+            }
+            Text("逾期固定支出 ${low.overdue.count} 筆，合計 ${show(low.overdue.amountMinor)}，尚未扣除。$consequence",
                 color = Caution, style = MaterialTheme.typography.bodySmall)
-            if (onRecurring != null) TextButton(onClick = onRecurring, modifier = Modifier.testTag("forecast-overdue-${low.accountId}")) {
-                Text("核對逾期固定支出")
+            val oldest = low.overdue.oldest
+            if (onRecurring != null || oldest != null && onRuleOccurrence != null) TextButton(onClick = {
+                if (oldest != null && onRuleOccurrence != null) onRuleOccurrence(oldest.rule.id, oldest.dueDate)
+                else onRecurring?.invoke()
+            }, modifier = Modifier.testTag("forecast-overdue-${low.accountId}")) {
+                Text(if (low.overdue.count > 1 && onRuleOccurrence != null) "核對最早逾期固定支出" else "核對逾期固定支出")
             }
         }
-        if (exposure.unverifiedCardMinor.signum() > 0 && exposure.possibleGapMinor > low.overdueGapMinor)
-            Text("${exposure.date} 若已抵扣的繳款不屬本期，連同逾期固定支出最多差 ${show(exposure.possibleGapMinor)}。",
+        if (exposure.unverifiedCardMinor.signum() > 0 && exposure.possibleGapMinor > low.overdueGapMinor) {
+            val overdue = if (low.overdue.count > 0) "連同逾期固定支出" else ""
+            Text("${exposure.date} 若已抵扣的繳款不屬本期，${overdue}最多差 ${gap(exposure.possibleGapMinor)}。",
                 color = Caution, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

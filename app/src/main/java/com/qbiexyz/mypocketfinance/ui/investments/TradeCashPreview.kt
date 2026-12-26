@@ -60,15 +60,15 @@ internal fun TradeCashPreview(snapshot: LedgerSnapshot, trade: InvestmentEvent?,
                     style = MaterialTheme.typography.bodyMedium)
                 if (low != null && (low.knownGapMinor.signum() > 0 || low.warnLow || low.possibleGapMinor.signum() > 0)) {
                     val risk = when {
-                        low.knownGapMinor.signum() > 0 -> "餘額不足 NT$ ${money(low.knownGapMinor)}"
-                        low.possibleGapMinor.signum() > 0 -> "若待核對款仍應付，尚差 NT$ ${money(low.possibleGapMinor)}"
+                        low.knownGapMinor.signum() > 0 -> "餘額不足 ${TwdDisplay.shortfall(low.knownGapMinor)}"
+                        low.possibleGapMinor.signum() > 0 -> "若待核對款仍應付，尚差 ${TwdDisplay.shortfall(low.possibleGapMinor)}"
                         else -> "低於提醒門檻"
                     }
                     val qualifier = if (low.unknown) "已知款項" else ""
                     Text("${low.date} ${qualifier}$risk", color = if (low.conservativeMinor.signum() < 0) Coral else Caution,
                         style = MaterialTheme.typography.bodySmall)
                     low.safetyGapMinor?.takeIf { it.signum() > 0 && low.safetyMinor != 0L }?.let {
-                        Text("補至安全餘額共需 NT$ ${money(it)}", color = Caution, style = MaterialTheme.typography.bodySmall)
+                        Text("補至安全餘額共需 ${TwdDisplay.shortfall(it)}", color = Caution, style = MaterialTheme.typography.bodySmall)
                     }
                     if (low.conservativeMinor != low.knownBalanceMinor)
                         Text("提醒未計入尚未入帳的薪資等收入", color = Muted, style = MaterialTheme.typography.bodySmall)

@@ -179,6 +179,7 @@ internal fun SettingsScreen(
                         SettingsRow(Icons.Default.CloudQueue, "pCloud 備份與還原", cloudInfo,
                             { page = SettingsPage.CLOUD }, modifier = Modifier.testTag("settings-open-cloud"))
                         CloudSummary(health, linked, pending, transfer, cloudJob)
+                        if (linked && transfer == null) health.lastCheck?.let { SettingsHint(it) }
                         BackupActions(linked, cloudBusy, health, transfer?.step != null, onBackup,
                             { authorize = true }, { chooseRestore = true }, folder, busy, savingZip, onPickFolder, onSaveZip)
                         SettingsRow(Icons.Default.FolderOpen, "檔案匯入與匯出",

@@ -35,7 +35,26 @@ internal fun resolveEntryDefaults(
 internal class EntryTitleRules(context: Context) {
     private val categories = context.getSharedPreferences("entry_title_categories", Context.MODE_PRIVATE)
     private val accounts = context.getSharedPreferences("entry_title_accounts", Context.MODE_PRIVATE)
-    private fun key(name: String) = name.trim().lowercase(Locale.ROOT)
+    fun key(name: String) = name.trim().lowercase(Locale.ROOT)
+    fun titles(): List<String> = (categories.all.keys + accounts.all.keys).sorted()
+
+    /**
+     * A null choice leaves the existing setting untouched. Snapshot values here so the callback
+     * can run after the editor has closed, and only after the ledger write has succeeded.
+     */
+    fun afterSave(tx: Transaction, categoryChange: Boolean?, accountChange: Boolean?): (() -> Unit)? {
+        if (tx.type != TransactionType.EXPENSE || tx.splits.isNotEmpty() || tx.title.isBlank()) return null
+        val name = key(tx.title)
+        val category = tx.categoryId
+        val account = tx.fromAccountId
+        val changeCategory = category != null && categoryChange != null
+        val changeAccount = account != null && accountChange != null && tx.foreignCard == null
+        if (!changeCategory && !changeAccount) return null
+        return {
+            if (changeCategory) rememberCategory(name, category.takeIf { categoryChange == true })
+            if (changeAccount) rememberAccount(name, account.takeIf { accountChange == true })
+        }
+    }
 
     fun category(name: String, options: List<Category>): String? =
         categories.getString(key(name), null)?.takeIf { id -> options.any { !it.archived && it.id == id } }

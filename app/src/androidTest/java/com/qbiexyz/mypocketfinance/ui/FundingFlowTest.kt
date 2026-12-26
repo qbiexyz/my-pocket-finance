@@ -99,6 +99,123 @@ class FundingFlowTest {
         }
     }
 
+    @Test fun accountKeepsPureSettlementMathButUsesAllDebitsForSafety() {
+        val rent = RecurringRule("rent", "租金", TransactionType.EXPENSE, 300_000, bank.id, "rent",
+            day.plusDays(1).toString(), RecurrenceFrequency.MONTHLY)
+        val data = ledger.copy(categories = listOf(Category("rent", "住", "房租")),
+            planning = PlanningData(rules = listOf(rent)))
+        val hidden = mutableStateOf(false)
+        var opened = false
+        compose.setContent {
+            PocketFinanceTheme {
+                CompositionLocalProvider(LocalAmountsHidden provides hidden.value) {
+                    AccountsScreen(data, {}, {}, {}, onForecast = { opened = true })
+                }
+            }
+        }
+        val tag = "account-funding-${bank.id}"
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("open-forecast").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("accounts-list").performScrollToNode(hasTestTag("account-card-${bank.id}"))
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("交割後預估 2,000 元", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag(tag).assertTextContains("預估餘額不足 NT$ 1,000").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(true, opened); hidden.value = true }
+        compose.onNodeWithTag(tag).assertTextContains("預估餘額不足")
+        compose.onAllNodesWithText("1,000", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test fun twoOverdueBillsOnTheSameCardOpenTheRequestedMonth() {
+        val card = Account("card:one", "測試信用卡", AccountKind.CREDIT)
+        val setup = CardBillingSetup(card.id, bank.id, 15, 25)
+        val first = CardStatements.template(setup, YearMonth.from(day).minusMonths(3)).copy(actualMinor = 5_000)
+        val second = CardStatements.template(setup, YearMonth.from(day).minusMonths(2)).copy(actualMinor = 6_000)
+        val data = LedgerSnapshot(accounts = listOf(bank, card),
+            planning = PlanningData(cardSetup = setup, cardBills = listOf(first, second)))
+        val bill = mutableStateOf<Pair<String, String>?>(null)
+        compose.setContent {
+            PocketFinanceTheme {
+                val target = bill.value
+                if (target == null) ForecastSheet(data, day, 500_000L, {},
+                    onBillOccurrence = { id, month -> bill.value = id to month }) {}
+                else CardStatementSheet(data, target.first, false, null, {}, {}, { _, _ -> }, { _, _ -> },
+                    requestedMonth = target.second)
+            }
+        }
+        val tag = "forecast-card-${card.id}-$day-${second.month}"
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(card.id to second.month, bill.value) }
+        compose.onNodeWithTag("bill-focus-${card.id}-${second.month}").assertIsDisplayed()
+        compose.onNodeWithTag("bill-actual").assertTextContains("60")
+    }
+
+    @Test fun pastUnknownSettlementsOpenTheOriginalGroupFromTodaysForecast() {
+        val unknown = buy.copy(symbol = "VOO", name = "", us = UsTradeDetails(),
+            date = day.minusDays(5).toString(), settlementDate = day.minusDays(3).toString())
+        val second = unknown.copy(id = "second", settlementDate = day.minusDays(1).toString())
+        val data = ledger.copy(investments = listOf(unknown, second))
+        val selection = mutableStateOf<Pair<String, String>?>(null)
+        compose.setContent {
+            PocketFinanceTheme {
+                val target = selection.value
+                if (target == null) ForecastSheet(data, day, 500_000L, {},
+                    onSettlementDate = { id, date -> selection.value = id to date }) {}
+                else UsSettlementSheet(data, target.first, day, false, null, {}, requestedDate = target.second) {}
+            }
+        }
+        val tag = "forecast-us-${bank.id}-${second.settlementDate}"
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+        compose.onNodeWithTag("settlement-focus-${second.settlementDate}").assertIsDisplayed()
+        compose.onNodeWithTag("settlement-focus-${unknown.settlementDate}").assertDoesNotExist()
+        compose.onNodeWithTag("us-settlement-confirm").assertIsNotEnabled()
+    }
+
+    @Test fun futureOccurrenceIsHighlightedWithoutPostOrSkipControls() {
+        val next = day.plusDays(2).toString()
+        val rule = RecurringRule("rule", "餐費", TransactionType.EXPENSE, 20_000, bank.id, "meal", next, RecurrenceFrequency.MONTHLY)
+        val data = LedgerSnapshot(accounts = listOf(bank), categories = listOf(Category("meal", "餐飲", "午餐")),
+            planning = PlanningData(rules = listOf(rule)))
+        val focus = mutableStateOf<Pair<String, String>?>(null)
+        compose.setContent {
+            PocketFinanceTheme {
+                val target = focus.value
+                if (target == null) ForecastSheet(data, day, 500_000L, {},
+                    onRuleOccurrence = { id, date -> focus.value = id to date }) {}
+                else RecurringPanel(data, false, null, {}, { _, _, _, _ -> }, { _, _ -> }, {}, true, { _, _ -> }, {},
+                    focusRuleId = target.first, focusDueDate = target.second)
+            }
+        }
+        val tag = "forecast-recurring-${bank.id}-$next"
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(tag).performScrollTo().performClick()
+        compose.onNodeWithTag("recurring-focus-rule-$next").assertIsDisplayed()
+        compose.onNodeWithTag("confirm-rule-$next").assertDoesNotExist()
+        compose.onNodeWithTag("skip-rule-$next").assertDoesNotExist()
+    }
+
+    @Test fun dailyBudgetReservesPlannedCostsAndIncludesToday() {
+        val month = YearMonth.from(day)
+        val days = month.lengthOfMonth() - day.dayOfMonth + 1
+        val rent = RecurringRule("rent", "租金", TransactionType.EXPENSE, 300_000, bank.id, "rent",
+            day.toString(), RecurrenceFrequency.MONTHLY)
+        val limit = MonthlyBudget("total", month.toString(), limitMinor = rent.amountMinor + days * 8_599L)
+        val data = LedgerSnapshot(accounts = listOf(bank), categories = listOf(Category("rent", "住", "房租")),
+            planning = PlanningData(rules = listOf(rent), budgets = listOf(limit)))
+        val hidden = mutableStateOf(false)
+        compose.setContent {
+            PocketFinanceTheme {
+                CompositionLocalProvider(LocalAmountsHidden provides hidden.value) {
+                    BudgetsPanel(data, false, null, {}, {}, {}, {})
+                }
+            }
+        }
+        val amount = compose.onNodeWithTag("budget-daily-total")
+        amount.assertTextContains("含今天剩 $days 天 · 每日參考 NT$ 86")
+        compose.runOnIdle { hidden.value = true }
+        amount.assertTextContains("含今天剩 $days 天 · 每日參考 NT$ ••••")
+    }
+
     @Test fun forecastHighlightsTheNextSettlementAndDoesNotGuessAnUnknownAmount() {
         val settlement = day.plusDays(1)
         val later = day.plusDays(2)

@@ -21,7 +21,8 @@ import java.time.LocalDate
 @Composable
 internal fun FinancialAdvisorPanel(snapshot: LedgerSnapshot, state: AiUiState, onSettings: () -> Unit,
     onAsk: ((String, AdvisorIntent?) -> Unit)?, onTransaction: (Transaction) -> Unit,
-    onInvestment: ((String) -> Unit)? = null, asOf: LocalDate = today()) {
+    onInvestment: ((String) -> Unit)? = null, asOf: LocalDate = today(),
+    review: (@Composable () -> Unit)? = null) {
     var topic by rememberSaveable { mutableStateOf(AdvisorTopic.WEEK) }
     var security by rememberSaveable { mutableStateOf("") }
     var scenario by rememberSaveable { mutableStateOf("") }
@@ -44,24 +45,27 @@ internal fun FinancialAdvisorPanel(snapshot: LedgerSnapshot, state: AiUiState, o
         }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(AdvisorTopic.WEEK to "本週摘要", AdvisorTopic.CASH to "月底試算", AdvisorTopic.POSITION to "單檔損益").forEach { (choice, label) ->
+        val firstLabel = if (review == null) "本週摘要" else "收支回顧"
+        listOf(AdvisorTopic.WEEK to firstLabel, AdvisorTopic.CASH to "月底試算", AdvisorTopic.POSITION to "單檔損益").forEach { (choice, label) ->
             FilterChip(topic == choice, { dismiss(); topic = choice; sources = false; message = "" }, enabled = !state.busy,
                 label = { Text(label) }, modifier = Modifier.testTag("advisor-${choice.name}"))
         }
     }
     if (LocalAmountsHidden.current) {
-        Text("已隱藏財務助理的金額與來源。", color = Muted)
+        Text(if (review == null) "已隱藏財務助理的金額與來源。" else "已隱藏金額與明細，點右上角眼睛即可查看。", color = Muted)
         return
     }
     when (topic) {
         AdvisorTopic.CASH -> CashPanel(snapshot, asOf, scenario, { scenario = it }, card, { card = it }, sources, onTransaction)
-        AdvisorTopic.WEEK -> AdvisorCalculation(snapshot, asOf, calculate = { FinancialAdvisor.week(snapshot, asOf) }) {
+        AdvisorTopic.WEEK -> if (review != null) review() else AdvisorCalculation(snapshot, asOf, calculate = { FinancialAdvisor.week(snapshot, asOf) }) {
             WeeklyResult(it, sources, onTransaction)
         }
         AdvisorTopic.POSITION -> PositionPanel(snapshot, asOf, security, { security = it }, sources, onInvestment)
         else -> Unit
     }
-    TextButton({ sources = !sources }, Modifier.testTag("advisor-sources")) { Text(if (sources) "收合計算來源" else "查看計算來源") }
+    if (review == null || topic != AdvisorTopic.WEEK) {
+        TextButton({ sources = !sources }, Modifier.testTag("advisor-sources")) { Text(if (sources) "收合計算來源" else "查看計算來源") }
+    }
     if (state.configured && onAsk != null) {
         HorizontalDivider()
         OutlinedTextField(question, { if (it.length <= 500) question = it }, Modifier.fillMaxWidth().testTag("advisor-question"),
@@ -74,7 +78,7 @@ internal fun FinancialAdvisorPanel(snapshot: LedgerSnapshot, state: AiUiState, o
 }
 
 @Composable
-private fun <T> AdvisorCalculation(vararg inputs: Any?, calculate: () -> T, content: @Composable (T) -> Unit) {
+internal fun <T> AdvisorCalculation(vararg inputs: Any?, calculate: () -> T, content: @Composable (T) -> Unit) {
     key(inputs.asList()) {
         val result by produceState<Result<T>?>(null) {
             value = withContext(Dispatchers.Default) { runCatching(calculate) }
@@ -116,7 +120,7 @@ private fun CashPanel(snapshot: LedgerSnapshot, asOf: LocalDate, scenario: Strin
             TextButton({ dismiss(); reserve = inputAmount(draft)
                 preferences.edit().apply { reserve?.let { putLong("bank_reserve", it) } ?: remove("bank_reserve") }.apply()
                 editing = false }, enabled = draft.isBlank() || inputAmount(draft) != null, modifier = Modifier.testTag("advisor-save-reserve")) { Text("儲存保留額") }
-        } else TextButton({ draft = reserve?.let(Ledger::formatAmount).orEmpty(); editing = true }, Modifier.testTag("advisor-edit-reserve")) {
+        } else TextButton({ draft = reserve?.let(Ledger::inputAmount).orEmpty(); editing = true }, Modifier.testTag("advisor-edit-reserve")) {
             Text(reserve?.let { "銀行保留額 ${format(it)} · 編輯" } ?: "設定銀行保留額")
         }
     }
@@ -158,11 +162,11 @@ private fun WeeklyResult(digest: WeeklyDigest, sources: Boolean, onTransaction: 
     Text("本週淨支出 ${format(week.totals.expenseMinor)}", Modifier.testTag("advisor-weekly-result"), style = MaterialTheme.typography.titleLarge)
     Text("收入 ${format(week.totals.incomeMinor)} · 結餘 ${format(week.totals.netMinor)}")
     if (digest.baselineAvailable) {
-        Text("前四週同期平均淨支出 ${format(digest.averageExpense)}")
+        Text("前四週同期平均淨支出 ${TwdDisplay.average(digest.previousTotal, digest.history.size)}")
         digest.largestChange?.let {
-            Text("變動最大：${it.major}本週 ${format(it.current)}，前四週同期平均 ${format(it.average)}。")
+            Text("變動最大的是${it.major}，本週 ${format(it.current)}，前四週同期平均 ${TwdDisplay.average(it.previousTotal, digest.history.size)}。")
         }
-    } else Text("帳本未涵蓋完整前四週，累積後再比較。", color = Muted)
+    } else Text("前四週同期的支出紀錄不足，暫不比較。", color = Muted)
     if (sources) {
         Text("本週明細", style = MaterialTheme.typography.titleSmall)
         AdvisorTransactions(week.transactions, onTransaction)
@@ -175,13 +179,13 @@ private fun WeeklyResult(digest: WeeklyDigest, sources: Boolean, onTransaction: 
 }
 
 @Composable
-private fun AdvisorTransactions(rows: List<Transaction>, onTransaction: (Transaction) -> Unit) {
+internal fun AdvisorTransactions(rows: List<Transaction>, onTransaction: (Transaction) -> Unit, tagPrefix: String = "advisor-tx") {
     val format = moneyFormatter()
     var limit by remember(rows) { mutableIntStateOf(20) }
     if (rows.isEmpty()) Text("此期間沒有對應交易。", color = Muted)
     rows.take(limit).forEach { tx ->
-        TextButton({ onTransaction(tx) }, Modifier.fillMaxWidth().testTag("advisor-tx-${tx.id}")) {
-            Text("${tx.date} · ${tx.title} · ${format(tx.amountMinor)}")
+        TextButton({ onTransaction(tx) }, Modifier.fillMaxWidth().testTag("$tagPrefix-${tx.id}")) {
+            Text("${tx.date} · ${typeLabel(tx.type)} · ${tx.title} · ${format(tx.amountMinor)}")
         }
     }
     if (rows.size > limit) TextButton({ limit += 20 }) { Text("顯示更多明細") }
@@ -217,12 +221,12 @@ private fun PositionPanel(snapshot: LedgerSnapshot, asOf: LocalDate, security: S
                         val amount = if (LocalAmountsHidden.current) "••••"
                         else if (event.kind == InvestmentKind.DIVIDEND) "實收 NT$ " + format(event.amountMinor)
                         else if (event.us != null) {
-                            val quote = "US$ ${format(event.priceMinor)}"
+                            val quote = "US$ ${exactMoney(event.priceMinor)}"
                             if (event.kind == InvestmentKind.QUOTE) quote else
                                 "$quote · " + (event.us?.settledTwdMinor?.let { "交割 NT$ ${format(it)}" } ?: "台幣交割待確認")
                         } else when (event.kind) {
-                            InvestmentKind.BUY, InvestmentKind.SELL -> "${event.shares} 股 × ${format(event.priceMinor)} · 費 ${format(event.feeMinor)}／稅 ${format(event.taxMinor)}"
-                            InvestmentKind.QUOTE -> format(event.priceMinor)
+                            InvestmentKind.BUY, InvestmentKind.SELL -> "${event.shares} 股 × ${exactMoney(event.priceMinor)} · 費 ${format(event.feeMinor)}／稅 ${format(event.taxMinor)}"
+                            InvestmentKind.QUOTE -> exactMoney(event.priceMinor)
                             else -> format(event.amountMinor)
                         }
                         Text("${event.date} · ${investmentKindLabel(event.kind)} · $amount", style = MaterialTheme.typography.bodySmall)

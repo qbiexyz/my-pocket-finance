@@ -19,7 +19,7 @@ internal fun ConfirmAiDraft(
     fun categoryLabel(id: String?) = snapshot.categories.find { it.id == id }?.let(::categoryName).orEmpty()
     fun accountLabel(id: String?) = snapshot.accounts.find { it.id == id }?.name.orEmpty()
     val changes = listOf(
-        "金額" to (current.amount to draft.amountMinor?.let(Ledger::formatAmount).orEmpty()),
+        "金額" to (current.amount to draft.amountMinor?.let(Ledger::inputAmount).orEmpty()),
         "名稱" to (current.title to draft.title),
         "分類" to (categoryLabel(current.category) to categoryLabel(nextCategory)),
         "付款帳戶" to (accountLabel(current.from) to accountLabel(draft.accountId)),

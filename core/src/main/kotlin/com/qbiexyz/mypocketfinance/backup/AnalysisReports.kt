@@ -34,29 +34,27 @@ internal class AnalysisReports(
         dictionary()
     }
 
-    private fun estimate(minor: BigInteger?) = money(minor)?.let(::WorkbookEstimate)
-
     private fun XlsxTables.overview() {
         val month = YearMonth.from(asOf)
         val totals = monthly[month] ?: LedgerInsights.totals(emptyList())
         val fixed = projection.fixedExpenses(month, asOf)
         val next = projection.fixedExpenses(month.plusMonths(1), asOf)
         sheet(listOf("指標", "金額 TWD", "截至日期", "說明")) {
-            row("今日淨資產", estimate(worth.totalMinor), asOf, worth.explanation())
-            row("存款與現金", money(worth.depositsMinor), asOf, "含封存帳戶，不含券商現金")
-            row("券商現金", money(worth.brokerCashMinor), asOf, null)
-            row("持股市值", money(worth.securitiesValueMinor), asOf, "依最近可用報價與匯率")
-            row("信用卡欠款", money(worth.cardDebtMinor), asOf, "正數為負債，負數為溢繳")
-            row("待交割淨額", money(worth.settlementsMinor), asOf, "全部已成交未入帳，收＋付－")
-            row("本月收入", money(totals.incomeMinor), asOf, "不含投資流水")
-            row("本月淨支出", money(totals.expenseMinor), asOf, "已扣除當月退款")
-            row("本月結餘", money(totals.netMinor), asOf, "本月收入減淨支出")
-            row("交割安全門檻", money(thresholdMinor), asOf, "適用預設交割戶與期間有交割的銀行")
-            row("本月固定支出", money(fixed.totalMinor), asOf, "按到期月份，含相符待核對款")
-            row("本月固定已支付", money(fixed.paidMinor), asOf, "已確認且交易仍在帳本")
-            row("本月固定尚待支付", money(fixed.pendingMinor), asOf, "已排除疑似手填交易")
-            row("本月固定相符待核對", money(fixed.possibleManualMinor), asOf, "可能已手填或預登，尚未核對")
-            row("下月預計固定支出", money(next.totalMinor), asOf, "按下月實際排定期數")
+            row("今日淨資產", twd(worth.totalMinor), asOf, worth.explanation())
+            row("存款與現金", twd(worth.depositsMinor), asOf, "含封存帳戶，不含券商現金")
+            row("券商現金", twd(worth.brokerCashMinor), asOf, null)
+            row("持股市值", twd(worth.securitiesValueMinor), asOf, "依最近可用報價與匯率")
+            row("信用卡欠款", twd(worth.cardDebtMinor), asOf, "正數為負債，負數為溢繳")
+            row("待交割淨額", twd(worth.settlementsMinor), asOf, "全部已成交未入帳，收＋付－")
+            row("本月收入", twd(totals.incomeMinor), asOf, "不含投資流水")
+            row("本月淨支出", twd(totals.expenseMinor), asOf, "已扣除當月退款")
+            row("本月結餘", twd(totals.netMinor), asOf, "本月收入減淨支出")
+            row("交割安全門檻", twd(thresholdMinor), asOf, "適用預設交割戶與期間有交割的銀行")
+            row("本月固定支出", twd(fixed.totalMinor), asOf, "按到期月份，含相符待核對款")
+            row("本月固定已支付", twd(fixed.paidMinor), asOf, "已確認且交易仍在帳本")
+            row("本月固定尚待支付", twd(fixed.pendingMinor), asOf, "已排除疑似手填交易")
+            row("本月固定相符待核對", twd(fixed.possibleManualMinor), asOf, "可能已手填或預登，尚未核對")
+            row("下月預計固定支出", twd(next.totalMinor), asOf, "按下月實際排定期數")
             row("報表產生時間（台北）", null, asOf, generatedTime)
         }
     }
@@ -91,10 +89,10 @@ internal class AnalysisReports(
                     }
                     val gap = if (day.unknown || !day.hasSettlement) null else day.knownGapMinor
                     row(day.date, accounts[account], accountKeys[account], settlements.size, day.items.count { it.amountMinor == null },
-                        money(payment), money(bills), money(fixed), money(other), money(day.netMinor),
-                        money(day.balanceMinor), money(day.conservativeMinor), money(day.safetyMinor), money(gap), state, day.postedCount, money(day.postedNetMinor),
-                        money(day.knownGapMinor), money(day.safetyGapMinor), money(day.items.sumOf { it.possibleCardPaymentMinor.toBigInteger() }),
-                        money(day.possibleGapMinor))
+                        twd(payment), twd(bills), twd(fixed), twd(other), twd(day.netMinor),
+                        twd(day.balanceMinor), twd(day.conservativeMinor), twd(day.safetyMinor), twd(gap), state, day.postedCount, twd(day.postedNetMinor),
+                        twd(day.knownGapMinor), twd(day.safetyGapMinor), twd(day.items.sumOf { it.possibleCardPaymentMinor.toBigInteger() }),
+                        twd(day.possibleGapMinor))
                 }
             }
         }
@@ -109,9 +107,9 @@ internal class AnalysisReports(
             for (worth in MonthEndNetWorth.history(snapshot, asOf, 12)) {
                 val net = (monthly[YearMonth.from(worth.date)]?.netMinor ?: 0L).toBigInteger()
                 val change = previous?.let { prior -> worth.totalMinor?.minus(prior) }
-                row(worth.date, estimate(worth.totalMinor), money(worth.depositsMinor), money(worth.brokerCashMinor),
-                    money(worth.securitiesValueMinor), money(worth.cardDebtMinor), money(worth.settlementsMinor),
-                    estimate(change), money(net), estimate(change?.minus(net)), worth.explanation())
+                row(worth.date, twd(worth.totalMinor), twd(worth.depositsMinor), twd(worth.brokerCashMinor),
+                    twd(worth.securitiesValueMinor), twd(worth.cardDebtMinor), twd(worth.settlementsMinor),
+                    twd(change), twd(net), twd(change?.minus(net)), worth.explanation())
                 previous = worth.totalMinor
             }
         }
@@ -133,16 +131,16 @@ internal class AnalysisReports(
                 }
                 row(type, rule.title, if (rule.active) "啟用" else "暫停", categories[rule.categoryId],
                     accounts[rule.accountId], frequency, LocalDate.parse(rule.startDate), next[rule.id]?.let(LocalDate::parse),
-                    money(rule.amountMinor), null, null, null, null, null, null, accountKeys[rule.accountId], keys.id("R", rule.id),
+                    twd(rule.amountMinor), null, null, null, null, null, null, accountKeys[rule.accountId], keys.id("R", rule.id),
                     null, null, null)
             }
             for (budget in planning.budgets.sortedBy { it.month }) {
                 val (p, full, manual) = projection.budget(budget, asOf)
                 val type = if (budget.major == null) "總預算" else "分類預算"
                 row(type, budget.major ?: "全部支出", if (p.remainingMinor < 0) "超支" else "額度內",
-                    budget.major, null, null, null, null, null, budget.month, money(budget.limitMinor), money(p.spentMinor),
-                    ratio(p.spentMinor, budget.limitMinor), money(p.remainingMinor), money(p.plannedMinor), null, keys.id("B", budget.id),
-                    money(full.spentMinor), money(full.remainingMinor), money(manual))
+                    budget.major, null, null, null, null, null, budget.month, twd(budget.limitMinor), twd(p.spentMinor),
+                    ratio(p.spentMinor, budget.limitMinor), twd(p.remainingMinor), twd(p.plannedMinor), null, keys.id("B", budget.id),
+                    twd(full.spentMinor), twd(full.remainingMinor), twd(manual))
             }
         }
     }
@@ -152,7 +150,7 @@ internal class AnalysisReports(
             row("統計截至", asOf.toString())
             row("有效交易筆數", transactions.size)
             row("有效明細列數", transactions.sumOf { maxOf(1, it.splits.size) })
-            row("格式版本", "分析表 3，帳本格式 ${snapshot.schemaVersion}。金額依欄名標示幣別，未註明時為新台幣。")
+            row("格式版本", "分析表 3，帳本格式 ${snapshot.schemaVersion}。金額依欄名標示幣別，未註明時為新台幣。台幣總額只顯示整元，計算請使用儲存格原值。")
             row("報表產生時間（台北）", generatedTime)
             row("資料品質", "以下為統計截至日仍待核對的紀錄，項目可能重疊。")
             row("待確認美股台幣收付筆數", snapshot.investments.count { it.date <= asOf.toString() && it.awaitingTwdSettlement })

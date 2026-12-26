@@ -10,6 +10,16 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class LedgerInsightsTest {
+    @Test fun noComparisonWhenPriorWindowOnlyContainsTransfersOrLaterDates() {
+        val today = java.time.LocalDate.parse("2026-10-14")
+        val snapshot = LedgerSnapshot(transactions = listOf(
+            tx("t", TransactionType.TRANSFER, 100, "2026-09-01", "cash", "bank"),
+            tx("u", TransactionType.INCOME, 100, "2026-09-15", to = "cash")
+        ))
+        assertEquals(false, LedgerInsights.comparison(snapshot, "2026-10", today).previousAvailable)
+        assertEquals(true, LedgerInsights.comparison(snapshot, "2026-10", today.plusDays(1)).previousAvailable)
+    }
+
     private val accounts = listOf(
         Account("shanghai", "上海商業銀行", AccountKind.BANK, 10_000),
         Account("esun", "玉山銀行", AccountKind.BANK, 20_000),

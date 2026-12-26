@@ -40,22 +40,45 @@ class VisualQualityTest {
         transactions = listOf(Transaction("a", "2026-10-01", TransactionType.EXPENSE, "本月家庭生活用品與餐飲共同採買", 123_456_78, "cash", categoryId = "meal"),
             Transaction("b", "2026-10-02", TransactionType.EXPENSE, "車資", 500_00, "cash", categoryId = "ride")))
 
-    @Test fun overviewAtLargeTextKeepsExactAmountsAndCategoryDrilldownReachable() {
+    @Test fun overviewAtLargeTextKeepsWholeAmountsAndCategoryDrilldownReachable() {
         var selected: String? = null
         show(1.6f) { OverviewScreen(fixture, YearMonth.of(2026, 10), {}, {}, {}, { major, _, _ -> selected = major }) }
         compose.onNodeWithTag("overview-list").performScrollToNode(hasTestTag("overview-summary"))
-        compose.onNodeWithText("NT$ -123,956.78", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("NT$ -123,957", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("overview-list").performScrollToNode(hasTestTag("expense-slice-飲食與日常生活採買"))
         compose.onNodeWithTag("expense-slice-飲食與日常生活採買").assertIsDisplayed().performClick()
         compose.onNodeWithTag("overview-list").performScrollToNode(hasTestTag("donut-amount"))
         val layouts = mutableListOf<TextLayoutResult>()
-        compose.onNode(hasText("123,456.78") and hasAnyAncestor(hasTestTag("donut-amount")), useUnmergedTree = true)
+        compose.onNode(hasText("123,457") and hasAnyAncestor(hasTestTag("donut-amount")), useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue(layouts.isNotEmpty() && layouts.none { it.hasVisualOverflow })
         compose.onNodeWithTag("overview-list").performScrollToNode(hasTestTag("expense-transactions"))
         compose.onNodeWithTag("expense-transactions").assertIsDisplayed().performClick()
         assertEquals("飲食與日常生活採買", selected)
         screenshot("large-overview")
+    }
+
+    @Test fun narrowLegendCentersMarkerOnNameAtBothFontScales() {
+        var scale by mutableFloatStateOf(1f)
+        val model = fixture.copy(categories = listOf(Category("meal", "家用", "日常"), Category("ride", "旅遊", "旅費")))
+        show(1f) {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                Box(Modifier.width(375.dp)) {
+                    OverviewScreen(model, YearMonth.of(2026, 10), {}, {}, {}, { _, _, _ -> })
+                }
+            }
+        }
+        for (size in listOf(1f, 1.6f)) {
+            compose.runOnIdle { scale = size }
+            compose.onNodeWithTag("overview-list").performScrollToNode(hasTestTag("expense-slice-家用"))
+            fun bounds(part: String) = compose.onNodeWithTag("expense-slice-家用-$part", useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val dot = bounds("dot")
+            val name = bounds("name")
+            assertTrue(dot.right < name.left)
+            assertEquals(name.center.y, dot.center.y, 1.5f)
+            screenshot(if (size == 1f) "aligned-donut" else "aligned-donut-large")
+        }
     }
 
     @Test fun accountAtLargeTextKeepsLongNameAndBothActions() {

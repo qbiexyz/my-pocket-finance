@@ -48,8 +48,8 @@ internal data class FilterShortcut(
             val refined = children.filter { it.id in excluded }.mapTo(mutableSetOf()) { it.major }
             return FilterShortcut(type, query, accounts.toSet(), majors.toSet() - refined,
                 children.filter { it.major in refined && it.id !in excluded }.mapTo(mutableSetOf()) { it.id },
-                amount?.mode ?: AmountMode.ANY, amount?.first?.let(Ledger::formatAmount).orEmpty(),
-                amount?.takeIf { it.mode == AmountMode.BETWEEN }?.last?.let(Ledger::formatAmount).orEmpty())
+                amount?.mode ?: AmountMode.ANY, amount?.first?.let(Ledger::inputAmount).orEmpty(),
+                amount?.takeIf { it.mode == AmountMode.BETWEEN }?.last?.let(Ledger::inputAmount).orEmpty())
         }
     }
 }

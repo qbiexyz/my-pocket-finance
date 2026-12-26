@@ -2,6 +2,15 @@ package com.qbiexyz.mypocketfinance.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -36,6 +45,30 @@ internal data class TransactionRoute(
         else -> "返回總覽"
     }
     val period: MonthRange? get() = start?.let { MonthRange(YearMonth.parse(it), YearMonth.parse(requireNotNull(end))) }
+}
+
+/** Keep the entry action in the bar, outside every list's viewport. */
+@Composable
+internal fun FinanceBottomBar(
+    page: Int, dueCount: Int, attention: Boolean, expanded: Boolean, onEntry: () -> Unit, onSelect: (Int) -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { FinanceNavigation(page, dueCount, attention, onSelect) }
+        Column(Modifier.width(60.dp).navigationBarsPadding().heightIn(min = 72.dp)
+            .testTag("entry-fab").clickable(role = Role.Button, onClick = onEntry)
+            .semantics {
+                contentDescription = "記一筆"
+                stateDescription = if (expanded) "展開" else "收合"
+            }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Box(Modifier.size(44.dp).background(Accent, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Add, null, tint = Ink)
+            }
+            AnimatedVisibility(expanded, enter = fadeIn(tween(MOTION_MS)) + expandVertically(tween(MOTION_MS)),
+                exit = fadeOut(tween(MOTION_MS)) + shrinkVertically(tween(MOTION_MS))) {
+                Text("記一筆", color = Accent, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
+        }
+    }
 }
 
 @Composable

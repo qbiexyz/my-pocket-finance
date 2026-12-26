@@ -17,6 +17,35 @@ class CashForecastTest {
         bank.id, "rent", "2026-12-15", RecurrenceFrequency.MONTHLY)
     private fun forecast(s: LedgerSnapshot) = CashForecast.days(s, date).filter { it.accountId == bank.id }
 
+    @Test fun firstShortfallUsesTheEarliestDateEvenWhenTheLargestGapIsLater() {
+        val ledger = book.copy(investments = listOf(buy), transactions = listOf(salary),
+            planning = PlanningData(cardBills = listOf(bill)))
+        val days = forecast(ledger).reversed()
+        val first = assertNotNull(CashForecast.firstShortfall(days))
+        val worst = assertNotNull(CashForecast.warning(days))
+        assertEquals(date.plusDays(1), first.date)
+        assertEquals(200_000.toBigInteger(), first.knownGapMinor)
+        assertEquals(date.plusDays(2), worst.date)
+        assertEquals(400_000.toBigInteger(), worst.knownGapMinor)
+        assertEquals("card:2026-12", worst.items.single { it.kind == ForecastKind.BILL }.sourceId)
+        assertNull(CashForecast.firstShortfall(forecast(book)))
+    }
+
+    @Test fun oldestOverdueTargetAdvancesAfterSkippingAndExcludesManuallyPaidRules() {
+        val latest = rent.copy(startDate = "2026-12-13")
+        val first = rent.copy(id = "first", startDate = "2026-12-01")
+        val paid = rent.copy(id = "paid", startDate = "2026-11-29")
+        val manual = Transaction("manual", paid.startDate, paid.type, paid.title, paid.amountMinor,
+            bank.id, categoryId = paid.categoryId)
+        val ledger = book.copy(transactions = listOf(manual), planning = PlanningData(rules = listOf(latest, first, paid)))
+        val overdue = forecast(ledger).first().overdue
+        assertEquals(2, overdue.count)
+        assertEquals(DueOccurrence(first, first.startDate), overdue.oldest)
+        val after = forecast(Planning.skip(ledger, first.id, first.startDate, date)).first().overdue
+        assertEquals(DueOccurrence(latest, latest.startDate), after.oldest)
+        assertEquals(latest.amountMinor.toBigInteger(), after.amountMinor)
+    }
+
     @Test fun safetyAppliesToDebitsOnDefaultAndSettlementAccountsButNegativeAlwaysAlerts() {
         val debit = Transaction("debit", "2026-12-15", TransactionType.EXPENSE, "繳費", 10_000, other.id, categoryId = "rent")
         val ledger = book.copy(transactions = listOf(debit))
@@ -112,7 +141,11 @@ class CashForecastTest {
         assertEquals((-200_000).toBigInteger(), rows[1].balanceMinor)
         assertTrue(rows.drop(2).all { it.unknown && it.balanceMinor == null && it.belowThreshold })
         assertNull(rows[2].items.single().amountMinor)
+        assertEquals(missing.settlementDate, rows[2].items.single().settlementGroup)
         val past = missing.copy(date = "2026-12-10", settlementDate = null)
+        val backdated = past.copy(id = "other", settlementDate = "2026-12-12")
+        val delayed = forecast(book.copy(investments = listOf(past, backdated))).first()
+        assertEquals(setOf("", "2026-12-12"), delayed.items.map { it.settlementGroup }.toSet())
         val all = CashForecast.days(book.copy(investments = listOf(past)), date)
         assertTrue(all.filter { it.accountId == bank.id }.all { it.unknown })
         assertTrue(all.filter { it.accountId == other.id }.none { it.unknown })

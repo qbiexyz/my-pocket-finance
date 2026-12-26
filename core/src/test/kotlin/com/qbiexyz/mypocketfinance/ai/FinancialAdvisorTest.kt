@@ -96,8 +96,10 @@ class FinancialAdvisorTest {
         assertTrue(week.baselineAvailable)
         assertEquals("2026-11-23", week.current.start.toString())
         assertEquals(900L, week.current.totals.expenseMinor)
-        assertEquals(400L, week.averageExpense)
-        assertEquals(MajorChange("飲食", 800, 400, 400), week.largestChange)
+        assertEquals(1600.toBigInteger(), week.previousTotal)
+        assertEquals("4", TwdDisplay.average(week.previousTotal, week.history.size))
+        assertEquals(MajorChange("飲食", 800, 1600.toBigInteger()), week.largestChange)
+        assertEquals(1600.toBigInteger(), week.largestChange?.changeNumerator)
         assertEquals(setOf("split","r"), week.current.transactions.map { it.id }.toSet())
         assertFalse(FinancialAdvisor.week(fixture, today).baselineAvailable)
     }

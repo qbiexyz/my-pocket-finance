@@ -85,7 +85,7 @@ internal fun InvestmentSheet(
             }
             PlanningCard {
                 InvestmentDetailLine("剩餘持股成本", selected.costMinor, missing = placeholder)
-                if (us == null) InvestmentDetailLine("每股估值", selected.priceMinor)
+                if (us == null) InvestmentDetailLine("每股估值", selected.priceMinor, exact = true)
                 else {
                     InvestmentDetailLine("每股估值（美元）", us.priceUsdMinor, unit = "US$ ")
                     Text(if (us.usdTwdRate == null) "美元兌台幣匯率待填" else
@@ -200,6 +200,7 @@ internal fun QuoteStatusRow(status: QuoteStatus, usMarket: Boolean = false, onRe
 @Composable
 private fun HistoricalProfits(snapshot: LedgerSnapshot, symbol: String, today: LocalDate) {
     val format = moneyFormatter()
+    val precise = exactMoneyFormatter()
     val hidden = LocalAmountsHidden.current
     val closes = remember(snapshot.closeHistory.prices, symbol) {
         snapshot.closeHistory.prices.filter { it.symbol == symbol }.associateBy { it.date }
@@ -238,19 +239,19 @@ private fun HistoricalProfits(snapshot: LedgerSnapshot, symbol: String, today: L
                     })
                     position.priceMinor?.let { price ->
                         val actualDay = if (position.priceDate == date) "" else " ${position.priceDate}"
-                        Text("${position.priceSource}$actualDay　${format(price)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("${position.priceSource}$actualDay　${precise(price)}", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     position.us?.priceUsdMinor?.let { price ->
                         val actualDay = if (position.priceDate == date) "" else " ${position.priceDate}"
-                        Text("${position.priceSource}$actualDay · US$ ${format(price)}", color = Muted,
+                        Text("${position.priceSource}$actualDay · US$ ${precise(price)}", color = Muted,
                             style = MaterialTheme.typography.bodySmall)
                     }
                     usCloses[date]?.takeIf { position.priceSource == "手動估值" }?.let { close ->
-                        Text("同日 Market History 收盤價　US$ ${format(close.priceUsdMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("同日 Market History 收盤價　US$ ${precise(close.priceUsdMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                     val official = closes[date]
                     if (official != null && position.priceSource == "手動估值") {
-                        Text("同日${official.source.label}　${format(official.priceMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("同日${official.source.label}　${precise(official.priceMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
@@ -277,8 +278,8 @@ internal fun InvestmentPosition.incompleteLabel() = when {
 }
 
 @Composable
-private fun InvestmentDetailLine(label: String, value: Long?, gain: Boolean = false, missing: String = "待估值", unit: String = "") {
-    val format = moneyFormatter()
+private fun InvestmentDetailLine(label: String, value: Long?, gain: Boolean = false, missing: String = "待估值", unit: String = "", exact: Boolean = unit.isNotEmpty()) {
+    val format = if (exact) exactMoneyFormatter() else moneyFormatter()
     AdaptivePair(first = { Text(label, it, color = Muted) }, second = {
         AmountText(value?.let { amount -> unit + format(amount) } ?: missing, it,
             color = if (gain && value != null && !LocalAmountsHidden.current) balanceColor(value) else Paper,
@@ -303,6 +304,7 @@ private fun InvestmentHistory(snapshot: LedgerSnapshot, symbol: String?, onEdit:
     }
     var limit by rememberSaveable(filters) { mutableIntStateOf(25) }
     val format = moneyFormatter()
+    val precise = exactMoneyFormatter()
     val hide = LocalAmountsHidden.current
     if (rows.isEmpty()) Text(if (snapshot.investments.isEmpty()) "尚無投資紀錄" else "沒有符合條件的紀錄", color = Muted)
     rows.take(limit).forEach { event ->
@@ -315,16 +317,16 @@ private fun InvestmentHistory(snapshot: LedgerSnapshot, symbol: String?, onEdit:
                     val us = event.us
                     val unit = if (us == null) "" else "US$ "
                     val detail = when (event.kind) {
-                        InvestmentKind.BUY, InvestmentKind.SELL -> "${if (hide) "••••" else holdingShares(event.shares)} 股 × $unit${format(event.priceMinor)}"
-                        InvestmentKind.QUOTE -> "每股 $unit${format(event.priceMinor)}"
+                        InvestmentKind.BUY, InvestmentKind.SELL -> "${if (hide) "••••" else holdingShares(event.shares)} 股 × $unit${precise(event.priceMinor)}"
+                        InvestmentKind.QUOTE -> "每股 $unit${precise(event.priceMinor)}"
                         InvestmentKind.DIVIDEND -> (if (us == null) "NT$ " else "實收 NT$ ") + format(event.amountMinor)
                         else -> "NT$ ${format(event.amountMinor)}"
                     }
                     Text("${event.date} · $detail", color = Muted, style = MaterialTheme.typography.bodySmall)
                     if (us != null && event.kind == InvestmentKind.DIVIDEND) {
                         val details = listOfNotNull(
-                            us.grossDividendUsdMinor?.let { "稅前 US$ ${format(it)}" },
-                            us.withholdingUsdMinor?.let { "預扣稅 US$ ${format(it)}" }
+                            us.grossDividendUsdMinor?.let { "稅前 US$ ${precise(it)}" },
+                            us.withholdingUsdMinor?.let { "預扣稅 US$ ${precise(it)}" }
                         )
                         if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Muted, style = MaterialTheme.typography.bodySmall)
                     } else if (us != null && event.kind != InvestmentKind.QUOTE) {

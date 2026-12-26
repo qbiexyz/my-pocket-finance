@@ -22,7 +22,8 @@ class NetWorthTrendFlowTest {
         assertEquals("1,235", estimatedTwd(123_450.toBigInteger()))
         assertEquals("-1,235", estimatedTwd((-123_450).toBigInteger()))
         assertEquals("0", estimatedTwd((-49).toBigInteger()))
-        assertEquals("1,234.56", money(123_456L))
+        assertEquals("1,235", money(123_456L))
+        assertEquals("1,234.56", exactMoney(123_456L))
     }
 
     @Test fun accountSummaryOpensTrendChangesMonthRangeAndMasksHistory() {
@@ -39,12 +40,12 @@ class NetWorthTrendFlowTest {
             } }
         }
         compose.onNodeWithTag("today-worth").assertTextContains("NT$ 1,235")
-        compose.onNodeWithTag("current-assets").assert(hasAnyDescendant(hasText("NT$ 1,234.56")))
+        compose.onNodeWithTag("current-assets").assert(hasAnyDescendant(hasText("NT$ 1,235")))
         compose.onNodeWithTag("assets-details").performClick()
         compose.onNodeWithTag("open-net-worth").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("net-worth-line").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("today-worth-breakdown").assert(hasAnyDescendant(hasText("NT$ 1,235")))
-            .assert(hasAnyDescendant(hasText("1,234.56")))
+            .assert(hasAnyDescendant(hasText("1,235")))
         compose.onNodeWithTag("net-worth-$latest").assert(hasAnyDescendant(hasText("NT$ 1,235")))
         compose.onNodeWithTag("net-worth-${oldest.atEndOfMonth()}").assertDoesNotExist()
         compose.onNodeWithTag("net-worth-period-12").performClick()
@@ -53,7 +54,7 @@ class NetWorthTrendFlowTest {
         compose.runOnIdle { hidden = true }
         compose.onNodeWithTag("net-worth-line").assertDoesNotExist()
         compose.onNodeWithTag("today-worth-breakdown").assert(hasAnyDescendant(hasText("••••")))
-        compose.onAllNodesWithText("1,234.56", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithText("1,235", substring = true, useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithTag("net-worth-$latest").assert(hasAnyDescendant(hasText("••••")))
         compose.onAllNodesWithText("NT$ 1,235", useUnmergedTree = true).assertCountEquals(0)
     }

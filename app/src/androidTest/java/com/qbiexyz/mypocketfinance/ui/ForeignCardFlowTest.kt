@@ -41,7 +41,7 @@ class ForeignCardFlowTest {
             }
             compose.onNodeWithTag("entry-title").performScrollTo().performTextReplacement("$title 1200 日圓")
             compose.onNodeWithTag("quick-foreign-fill").performScrollTo().performClick()
-            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("entry-amount") and hasText("256.00")).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("entry-amount") and hasText("256")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("foreign-card-details").performScrollTo()
             compose.captureValidation("foreign-card-entry")
             compose.onNodeWithTag("save-transaction").performClick()

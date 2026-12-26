@@ -86,7 +86,7 @@ internal fun AiAssistantSheet(snapshot: LedgerSnapshot, period: MonthRange, stat
                 val summary = state.summary!!
                 val totals = summary["totals"]!!.jsonObject
                 Text("本機計算 · ${summary["transactionCount"]} 筆", style = MaterialTheme.typography.titleMedium)
-                Text("收入 ${totals["income"]!!.jsonPrimitive.content} · 淨支出 ${totals["netExpense"]!!.jsonPrimitive.content} · 結餘 ${totals["balance"]!!.jsonPrimitive.content}")
+                Text("收入 ${totals.twd("income")} · 淨支出 ${totals.twd("netExpense")} · 結餘 ${totals.twd("balance")}")
                 state.analysis.points.forEach { point ->
                     HorizontalDivider(); Text(point.text)
                     Text("依據：" + point.sources.joinToString("、") { sourceLabel(it) }, color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -99,7 +99,7 @@ internal fun AiAssistantSheet(snapshot: LedgerSnapshot, period: MonthRange, stat
             val q = result.query
             Text("${q.startDate}～${q.endDate}", style = MaterialTheme.typography.titleMedium)
             Text("${if (q.type == "ALL") "全部類型" else typeLabel(TransactionType.valueOf(q.type))} · ${result.totals.count} 筆", Modifier.testTag("ai-result-count"))
-            q.amountFilter()?.let { Text("整筆金額 · " + it.label(format), color = Muted) }
+            q.amountFilter()?.let { Text("整筆金額 · " + it.label(exactMoneyFormatter()), color = Muted) }
             if (q.accountIds.isNotEmpty()) Text(snapshot.accounts.filter { it.id in q.accountIds }.joinToString("、") { it.name }, color = Muted)
             if (q.categoryIds.isNotEmpty()) Text(snapshot.categories.filter { it.id in q.categoryIds }.joinToString("、") { "${it.major}／${it.minor}" }, color = Muted)
             Text(when (q.type) {
@@ -143,21 +143,21 @@ private fun SummaryEvidence(summary: JsonObject) {
     Text("新台幣 · ${summary.text("transactionCount")} 筆有效交易", color = Muted, style = MaterialTheme.typography.bodySmall)
     val totals = summary.getValue("totals").jsonObject
     EvidenceGroup("收支加總") {
-        Text("收入：${totals.text("income")}")
+        Text("收入：${totals.twd("income")}")
         ExpenseEvidence(totals)
-        Text("期間結餘：${totals.text("balance")}")
+        Text("期間結餘：${totals.twd("balance")}")
     }
     val categories = summary.getValue("categories").jsonArray
     EvidenceGroup("分類淨支出") {
         if (categories.isEmpty()) Text("這個期間沒有支出或退款。", color = Muted)
         categories.forEach { item ->
             val major = item.jsonObject
-            Text("${major.text("major")} · ${major.text("netExpense")}", style = MaterialTheme.typography.titleSmall)
+            Text("${major.text("major")} · ${major.twd("netExpense")}", style = MaterialTheme.typography.titleSmall)
             major.getValue("children").jsonArray.forEach { child ->
                 val minor = child.jsonObject
                 Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${minor.text("minor")} · ${minor.text("netExpense")}")
-                    if (minor.text("refund") != "0.00") Text("原支出 ${minor.text("grossExpense")} · 退款 ${minor.text("refund")}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("${minor.text("minor")} · ${minor.twd("netExpense")}")
+                    if (minor.text("refund") != "0.00") Text("原支出 ${minor.twd("grossExpense")} · 退款 ${minor.twd("refund")}", color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -168,19 +168,20 @@ private fun SummaryEvidence(summary: JsonObject) {
         else {
             Text(if (comparison.text("mode") == "sameElapsedDays") "上月同期" else "完整月份", style = MaterialTheme.typography.titleSmall)
             Text("本期 ${comparison.text("currentStartDate")}～${comparison.text("currentEndDate")}\n上期 ${comparison.text("previousStartDate")}～${comparison.text("previousEndDate")}", color = Muted, style = MaterialTheme.typography.bodySmall)
-            Text("收入：${comparison.text("currentIncome")}（上期 ${comparison.text("previousIncome")}）")
-            Text("收入增減：${comparison.text("incomeChange")}", color = Muted)
-            Text("淨支出：${comparison.text("currentNetExpense")}（上期 ${comparison.text("previousNetExpense")}）")
-            Text("淨支出增減：${comparison.text("netExpenseChange")}", color = Muted)
+            Text("收入：${comparison.twd("currentIncome")}（上期 ${comparison.twd("previousIncome")}）")
+            Text("收入增減：${comparison.twd("incomeChange")}", color = Muted)
+            Text("淨支出：${comparison.twd("currentNetExpense")}（上期 ${comparison.twd("previousNetExpense")}）")
+            Text("淨支出增減：${comparison.twd("netExpenseChange")}", color = Muted)
             comparison.getValue("categories").jsonArray.forEach { item ->
                 val category = item.jsonObject
-                Text("${category.text("major")} · ${category.text("currentNetExpense")}（上期 ${category.text("previousNetExpense")}，增減 ${category.text("netExpenseChange")}）", style = MaterialTheme.typography.bodySmall)
+                Text("${category.text("major")} · ${category.twd("currentNetExpense")}（上期 ${category.twd("previousNetExpense")}，增減 ${category.twd("netExpenseChange")}）", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
     Text("退款沖減退款當期支出；轉帳與繳卡費不計入收支。", color = Muted, style = MaterialTheme.typography.bodySmall)
 }
 
+private fun JsonObject.twd(key: String) = money(Ledger.parseAmount(text(key)))
 private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
 @Composable
@@ -193,7 +194,7 @@ private fun EvidenceGroup(title: String, content: @Composable ColumnScope.() -> 
 
 @Composable
 private fun ExpenseEvidence(totals: JsonObject) {
-    Text("原支出：${totals.text("grossExpense")}")
-    Text("退款：${totals.text("refund")}")
-    Text("淨支出：${totals.text("netExpense")}")
+    Text("原支出：${totals.twd("grossExpense")}")
+    Text("退款：${totals.twd("refund")}")
+    Text("淨支出：${totals.twd("netExpense")}")
 }

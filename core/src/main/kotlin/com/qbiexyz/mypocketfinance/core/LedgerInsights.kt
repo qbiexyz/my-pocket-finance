@@ -111,8 +111,11 @@ object LedgerInsights {
         val elapsedDays = if (partial) today.dayOfMonth else currentMonth.lengthOfMonth()
         val current = cashFlow(snapshot, currentMonth, elapsedDays)
         val previousMonth = currentMonth.minusMonths(1)
-        val previousAvailable = previousMonth.year >= 1
-        val previous = if (previousAvailable) {
+        val previousAvailable = previousMonth.year >= 1 && snapshot.transactions.any {
+            it.date.take(7) == previousMonth.toString() && (!partial || it.date.takeLast(2).toInt() <= elapsedDays) &&
+                it.type in setOf(TransactionType.INCOME, TransactionType.EXPENSE, TransactionType.REFUND)
+        }
+        val previous = if (previousMonth.year >= 1) {
             cashFlow(snapshot, previousMonth, if (partial) minOf(elapsedDays, previousMonth.lengthOfMonth()) else previousMonth.lengthOfMonth())
         } else MonthlyCashFlow("—", 0, 0, 0)
         MonthComparison(

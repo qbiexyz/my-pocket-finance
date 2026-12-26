@@ -43,7 +43,7 @@ internal fun AccountDefaultsSheet(snapshot: LedgerSnapshot, threshold: Long, clo
     var expense by rememberSaveable { mutableStateOf(prefs.expense(snapshot)) }
     var bank by rememberSaveable { mutableStateOf(prefs.settlement(snapshot)) }
     var automatic by rememberSaveable { mutableStateOf(prefs.automaticSettlement(snapshot)) }
-    var amount by rememberSaveable { mutableStateOf(Ledger.formatAmount(threshold).removeSuffix(".00")) }
+    var amount by rememberSaveable { mutableStateOf(Ledger.inputAmount(threshold)) }
     val value = runCatching { Ledger.parseAmount(amount) }.getOrNull()?.takeIf { it >= 0 }
     EditorSheet("預設帳戶與交割提醒", close, footer = {
         Button(onClick = {

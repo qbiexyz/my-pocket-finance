@@ -337,7 +337,7 @@ private fun suggestedSettlement(tradeDate: String): CalendarSuggestion {
     return suggestion
 }
 
-internal fun inputAmount(minor: Long?) = minor?.takeIf { it != 0L }?.let(Ledger::formatAmount).orEmpty()
+internal fun inputAmount(minor: Long?) = minor?.takeIf { it != 0L }?.let(Ledger::inputAmount).orEmpty()
 
 internal fun readInvestmentAmount(text: String, label: String, optional: Boolean = false): Long {
     if (optional && text.isBlank()) return 0L

@@ -42,5 +42,11 @@ internal fun moneyFormatter(): (Long) -> String {
     return remember(hidden) { { value -> if (hidden) "••••" else money(value) } }
 }
 
+@Composable
+internal fun exactMoneyFormatter(): (Long) -> String {
+    val hidden = LocalAmountsHidden.current
+    return remember(hidden) { { value -> if (hidden) "••••" else exactMoney(value) } }
+}
+
 internal fun balanceColor(value: Long) = when { value < 0 -> Coral; value == 0L -> Muted; else -> Mint }
 internal fun debtColor(value: Long) = when { value > 0 -> Coral; value == 0L -> Muted; else -> Mint }

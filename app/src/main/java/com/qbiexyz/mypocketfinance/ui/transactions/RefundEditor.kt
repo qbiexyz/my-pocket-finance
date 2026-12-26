@@ -19,9 +19,9 @@ import java.time.LocalDate
 internal fun RefundEditor(snapshot: LedgerSnapshot, initial: Transaction, editing: Boolean, busy: Boolean, feedback: String?, onClose: () -> Unit, onSave: (Transaction) -> Unit, onDelete: () -> Unit) {
     val expense = snapshot.transactions.find { it.id == initial.refundedTransactionId }
     val displayParts = expense?.splits.orEmpty()
-    val initialParts = displayParts.map { part -> initial.splits.find { it.id == part.id }?.let { Ledger.formatAmount(it.amountMinor) } ?: "0" }
+    val initialParts = displayParts.map { part -> initial.splits.find { it.id == part.id }?.let { Ledger.inputAmount(it.amountMinor) } ?: "0" }
     val remaining = expense?.let { Refunds.remaining(snapshot, it, initial.id) }.orEmpty()
-    var amount by rememberSaveable { mutableStateOf(Ledger.formatAmount(initial.amountMinor)) }
+    var amount by rememberSaveable { mutableStateOf(Ledger.inputAmount(initial.amountMinor)) }
     var parts by rememberSaveable { mutableStateOf(initialParts) }
     var title by rememberSaveable { mutableStateOf(initial.title) }
     var date by rememberSaveable { mutableStateOf(initial.date) }
@@ -33,13 +33,13 @@ internal fun RefundEditor(snapshot: LedgerSnapshot, initial: Transaction, editin
     var dateOpen by rememberSaveable { mutableStateOf(false) }
     var calculator by rememberSaveable { mutableStateOf(false) }
     var previewOriginal by rememberSaveable { mutableStateOf(false) }
-    val dirty = !editing || amount != Ledger.formatAmount(initial.amountMinor) || parts != initialParts || title != initial.title || date != initial.date || account != initial.toAccountId || note != initial.note
+    val dirty = !editing || amount != Ledger.inputAmount(initial.amountMinor) || parts != initialParts || title != initial.title || date != initial.date || account != initial.toAccountId || note != initial.note
     val requestClose = { if (!busy) { if (dirty) closeConfirm = true else onClose() } }
     fun partAmount(index: Int): Long {
         val value = if (parts[index].isBlank()) 0 else Ledger.parseAmount(parts[index])
         require(value >= 0) { "退款金額不可為負數" }
         val available = remaining.find { it.id == displayParts[index].id }?.amountMinor ?: 0L
-        require(value <= available) { "此項退款不可超過剩餘可退金額 ${money(available)}" }
+        require(value <= available) { "此項退款不可超過剩餘可退金額 ${exactMoney(available)}" }
         return value
     }
     fun refundAmount(): Long {
@@ -103,7 +103,7 @@ internal fun RefundEditor(snapshot: LedgerSnapshot, initial: Transaction, editin
             OutlinedTextField(amount, { amount = it }, Modifier.fillMaxWidth().testTag("refund-amount"), label = { Text("退款金額") }, prefix = { Text("NT$ ") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), enabled = !busy,
                 trailingIcon = { TextButton(onClick = { dismissInput(); calculator = true }, enabled = !busy) { Text("計算") } },
-                supportingText = { Text("可退 ${money(remaining.sumOf { it.amountMinor })}") })
+                supportingText = { Text("可退 ${exactMoney(remaining.sumOf { it.amountMinor })}") })
             FieldErrorText(error.takeIf { errorField == "amount" }, "refund-error")
         } else {
             Text("指定退款項目；不退款的項目填 0。", color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -111,7 +111,7 @@ internal fun RefundEditor(snapshot: LedgerSnapshot, initial: Transaction, editin
                 val category = snapshot.categories.find { it.id == part.categoryId }
                 OutlinedTextField(parts[index], { value -> parts = parts.toMutableList().also { it[index] = value } }, Modifier.fillMaxWidth().testTag("refund-part-${part.id}"),
                     label = { Text(categoryName(category)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), enabled = !busy,
-                    supportingText = { Text("${part.title.ifBlank { "子項" }} · 可退 ${money(remaining.find { it.id == part.id }?.amountMinor ?: 0)}") })
+                    supportingText = { Text("${part.title.ifBlank { "子項" }} · 可退 ${exactMoney(remaining.find { it.id == part.id }?.amountMinor ?: 0)}") })
                 FieldErrorText(error.takeIf { errorField == "part-$index" }, "refund-error")
             }
             val total = runCatching { parts.fold(0L) { sum, value -> Math.addExact(sum, if (value.isBlank()) 0 else Ledger.parseAmount(value)) } }.getOrNull()

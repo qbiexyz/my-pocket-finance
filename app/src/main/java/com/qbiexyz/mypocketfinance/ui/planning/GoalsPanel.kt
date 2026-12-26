@@ -89,7 +89,7 @@ internal fun GoalsPanel(snapshot: LedgerSnapshot, busy: Boolean, feedback: Strin
 private fun GoalEditor(snapshot: LedgerSnapshot, original: SavingsGoal?, busy: Boolean, feedback: String?, onClose: () -> Unit, onSave: (SavingsGoal) -> Unit) {
     val id = rememberSaveable { original?.id ?: UUID.randomUUID().toString() }
     var name by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
-    var target by rememberSaveable { mutableStateOf(original?.targetMinor?.let(Ledger::formatAmount).orEmpty()) }
+    var target by rememberSaveable { mutableStateOf(original?.targetMinor?.let(Ledger::inputAmount).orEmpty()) }
     var date by rememberSaveable { mutableStateOf(original?.targetDate.orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
     var errorField by remember { mutableIntStateOf(0) }

@@ -210,11 +210,12 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
             }
         }
     }
-    fun saveTransaction(tx: Transaction, favorite: Favorite? = null) = action {
+    fun saveTransaction(tx: Transaction, favorite: Favorite? = null, afterSave: (() -> Unit)? = null) = action {
         repository.mutate { old ->
             old.copy(transactions = old.transactions.filterNot { it.id == tx.id } + tx,
                 favorites = if (favorite != null) old.favorites + favorite else old.favorites)
         }
+        afterSave?.invoke()
         backup.enqueueCatchUp()
     }
     fun saveInvestment(event: InvestmentEvent) = action {
@@ -492,7 +493,7 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
         previewCurrent = before
         candidate = incoming
         val balances = Ledger.balancesAsOf(incoming, java.time.LocalDate.now(java.time.ZoneId.of("Asia/Taipei")))
-        val accounts = incoming.accounts.joinToString("\n") { "${it.name}：${Ledger.formatAmount(balances.getValue(it.id))}${if (it.kind == AccountKind.CREDIT) "（未繳）" else ""}" }
+        val accounts = incoming.accounts.joinToString("\n") { "${it.name}：${TwdDisplay.amount(balances.getValue(it.id))}${if (it.kind == AccountKind.CREDIT) "（未繳）" else ""}" }
         val planning = incoming.planning
         val planningSummary = "${planning.rules.size} 個固定收支 · ${planning.budgets.size} 筆月預算 · ${planning.goals.size} 個目標\n${planning.occurrences.size} 筆週期處理紀錄 · ${planning.reconciliations.size} 筆對帳紀錄"
         val trashSummary = "${incoming.transactions.count { it.splits.isNotEmpty() }} 筆拆分交易 · ${incoming.trash.size} 筆垃圾桶紀錄" +

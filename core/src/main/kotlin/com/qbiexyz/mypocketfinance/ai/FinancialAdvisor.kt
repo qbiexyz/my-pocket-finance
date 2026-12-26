@@ -2,8 +2,7 @@ package com.qbiexyz.mypocketfinance.ai
 
 import com.qbiexyz.mypocketfinance.core.*
 import kotlinx.serialization.Serializable
-import java.math.BigDecimal
-import java.math.RoundingMode
+import java.math.BigInteger
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -36,20 +35,41 @@ data class CashProjection(
     val unknownSettlements: Int = 0
 )
 data class WeeklyComparison(val start: LocalDate, val end: LocalDate, val totals: TransactionTotals, val transactions: List<Transaction>)
-data class MajorChange(val major: String, val current: Long, val average: Long, val change: Long)
+private const val BASELINE_WEEKS = 4
+data class MajorChange(val major: String, val current: Long, val previousTotal: BigInteger) {
+    // Compare exact totals before dividing, even when a refund makes the current amount negative.
+    val changeNumerator get() = current.toBigInteger() * BASELINE_WEEKS.toBigInteger() - previousTotal
+}
 data class WeeklyDigest(
     val current: WeeklyComparison, val history: List<WeeklyComparison>, val baselineAvailable: Boolean,
-    val averageExpense: Long, val largestChange: MajorChange?
-)
+    val changes: List<MajorChange>
+) {
+    val largestChange get() = changes.maxByOrNull { it.changeNumerator.abs() }
+    val largestIncrease get() = changes.maxByOrNull { it.changeNumerator }?.takeIf { it.changeNumerator.signum() > 0 }
+    val largestDecrease get() = changes.minByOrNull { it.changeNumerator }?.takeIf { it.changeNumerator.signum() < 0 }
+    val previousTotal get() = history.sumOf { it.totals.expenseMinor.toBigInteger() }
+    val changeNumerator get() = current.totals.expenseMinor.toBigInteger() * history.size.toBigInteger() - previousTotal
+    val topExpenses get() = current.transactions.filter { it.type == TransactionType.EXPENSE }
+        .sortedByDescending { it.amountMinor }.take(3)
+}
+
+data class DailyDigest(val totals: TransactionTotals, val largestExpense: Transaction?, val transactions: List<Transaction>) {
+    val recordCount get() = totals.count
+}
 
 object FinancialAdvisor {
-    private fun sum(values: Iterable<Long>) = values.fold(java.math.BigInteger.ZERO) { total, amount -> total + amount.toBigInteger() }.toLongExactCompat()
+    private fun sum(values: Iterable<Long>) = values.sumOf { it.toBigInteger() }.toLongExactCompat()
     private fun difference(first: Long, second: Long) = Math.subtractExact(first, second)
-    private fun average(values: List<Long>) = values.fold(BigDecimal.ZERO) { total, amount -> total + amount.toBigDecimal() }
-        .divide(values.size.toBigDecimal(), 0, RoundingMode.HALF_UP).longValueExact()
 
     fun portfolio(snapshot: LedgerSnapshot, asOf: LocalDate): Portfolio =
         Investments.portfolio(snapshot, asOf)
+
+    fun day(snapshot: LedgerSnapshot, today: LocalDate): DailyDigest {
+        val date = today.toString()
+        val rows = snapshot.transactions.filter { it.date == date }
+        return DailyDigest(LedgerInsights.totals(rows),
+            rows.filter { it.type == TransactionType.EXPENSE }.maxByOrNull { it.amountMinor }, rows)
+    }
 
     fun cash(snapshot: LedgerSnapshot, today: LocalDate, investment: Long, reserve: Long?, expectedBankCardPayments: Long?): CashProjection {
         require(investment >= 0 && (reserve == null || reserve >= 0) && (expectedBankCardPayments == null || expectedBankCardPayments >= 0))
@@ -85,14 +105,18 @@ object FinancialAdvisor {
             unknown)
     }
 
-    fun week(snapshot: LedgerSnapshot, today: LocalDate): WeeklyDigest {
-        val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    /** A notification identifies its Monday. Opening it later still includes subsequent corrections to that week. */
+    fun week(snapshot: LedgerSnapshot, today: LocalDate, weekStart: LocalDate = mondayOf(today)): WeeklyDigest {
+        require(weekStart.dayOfWeek == DayOfWeek.MONDAY && weekStart <= today)
+        val through = minOf(today, weekStart.plusDays(6))
         val categories = snapshot.categories.associate { it.id to it.major }
+        val eligible = snapshot.transactions.filter { it.type == TransactionType.EXPENSE ||
+            it.type == TransactionType.REFUND || it.type == TransactionType.INCOME }
         fun period(weeksAgo: Int): WeeklyComparison {
-            val start = monday.minusWeeks(weeksAgo.toLong())
-            val end = today.minusWeeks(weeksAgo.toLong())
-            val rows = snapshot.transactions.filter { it.date in start.toString()..end.toString() &&
-                it.type in setOf(TransactionType.EXPENSE, TransactionType.REFUND, TransactionType.INCOME) }.sortedByDescending { it.date }
+            val start = weekStart.minusWeeks(weeksAgo.toLong())
+            val end = through.minusWeeks(weeksAgo.toLong())
+            val range = start.toString()..end.toString()
+            val rows = eligible.filter { it.date in range }.sortedByDescending { it.date }
             return WeeklyComparison(start, end, LedgerInsights.totals(rows), rows)
         }
         fun categoryTotals(week: WeeklyComparison): Map<String, Long> {
@@ -107,15 +131,19 @@ object FinancialAdvisor {
             return totals
         }
         val current = period(0)
-        val history = (1..4).map(::period)
-        val available = snapshot.transactions.minOfOrNull { it.date }?.let { it <= history.last().start.toString() } == true
+        val history = (1..BASELINE_WEEKS).map(::period)
+        // A stray transfer or a month with no activity is not evidence of four recorded comparison periods.
+        val available = eligible.any { it.type != TransactionType.INCOME && it.date <= history.last().start.toString() } &&
+            history.all { week -> week.transactions.any { it.type != TransactionType.INCOME } }
         val currentAmounts = categoryTotals(current)
-        val prior = history.map(::categoryTotals)
-        val largest = if (available) (currentAmounts.keys + prior.flatMap { it.keys }).sorted().map { major ->
-            val amount = currentAmounts[major] ?: 0L
-            val average = average(prior.map { it[major] ?: 0L })
-            MajorChange(major, amount, average, difference(amount, average))
-        }.maxByOrNull { it.change.toBigInteger().abs() }?.takeIf { it.change != 0L } else null
-        return WeeklyDigest(current, history, available, average(history.map { it.totals.expenseMinor }), largest)
+        val changes = if (available && currentAmounts.isNotEmpty()) {
+            val prior = history.map(::categoryTotals)
+            (currentAmounts.keys + prior.flatMap { it.keys }).sorted().map { major ->
+                MajorChange(major, currentAmounts[major] ?: 0L, prior.sumOf { (it[major] ?: 0L).toBigInteger() })
+            }.filter { it.changeNumerator.signum() != 0 }
+        } else emptyList()
+        return WeeklyDigest(current, history, available, changes)
     }
+
+    fun mondayOf(day: LocalDate): LocalDate = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 }

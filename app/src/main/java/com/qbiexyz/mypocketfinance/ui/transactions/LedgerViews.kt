@@ -46,7 +46,6 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
     var onlyPosted by rememberSaveable { mutableStateOf(recordedOnly) }
     var searching by remember { mutableStateOf(false) }
     val aiCategories = snapshot.categories.filter { it.id in initialQuery?.categoryIds.orEmpty() }
-    var showBalances by rememberSaveable(initialAccount) { mutableStateOf(false) }
     var query by rememberSaveable(initialMajor, initialAccount, initialCategory, initialPeriod?.start?.toString(), initialPeriod?.end?.toString()) { mutableStateOf("") }
     var allMonths by rememberSaveable(initialMajor, initialAccount, initialCategory, initialPeriod?.start?.toString(), initialPeriod?.end?.toString()) { mutableStateOf(initialAccount != null) }
     var typeName by rememberSaveable(initialMajor, initialAccount, initialCategory, initialType, initialPeriod?.start?.toString(), initialPeriod?.end?.toString()) { mutableStateOf(initialQuery?.type?.takeUnless { it == "ALL" } ?: initialType?.name ?: if (initialMajor == null) null else TransactionType.EXPENSE.name) }
@@ -86,8 +85,9 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
         amountFilter = shortcut.amount
     }
     val listState = rememberLazyListState()
-    // Removing/changing the account filter must never show another account's balances.
-    val balanceAccount = snapshot.accounts.find { it.id == initialAccount && accounts == listOf(it.id) }
+    // A single filter has an unambiguous ledger, including when selected by hand.
+    val balanceAccount = accounts.singleOrNull()?.let { id -> snapshot.accounts.find { it.id == id } }
+    var showBalances by rememberSaveable(balanceAccount?.id) { mutableStateOf(false) }
     val balancesAfter = remember(snapshot, balanceAccount?.id, showBalances) {
         if (balanceAccount != null && showBalances) runCatching { AccountLedger.movementBalances(snapshot, balanceAccount.id) } else null
     }
@@ -110,7 +110,7 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
     }
     val transactionDays = remember(filtered) { filtered.groupBy { it.date } }
     val shownDays = remember(transactionDays, investmentDays) { (transactionDays.keys + investmentDays.keys).sortedDescending() }
-    LazyColumn(Modifier.testTag("transactions-list").transactionScroll(listState, onEntryExpanded), state = listState, contentPadding = PaddingValues(20.dp, 20.dp, 20.dp, 100.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.testTag("transactions-list").transactionScroll(listState, onEntryExpanded), state = listState, contentPadding = PaddingValues(20.dp, 20.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "heading") {
             if (onBack == null) PageHeading("交易紀錄") { MoneyVisibilityButton("transactions-privacy") }
             else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -158,7 +158,7 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
             Row(Modifier.fillMaxWidth().testTag("active-filter-summary"), verticalAlignment = Alignment.CenterVertically) {
                 LazyRow(Modifier.weight(1f).testTag("active-filter-chips"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     amountFilter?.let { amount -> item(key = "amount") {
-                        RemovableFilterChip(amount.label(format), "remove-filter-amount") { amountFilter = null }
+                        RemovableFilterChip(amount.label(exactMoneyFormatter()), "remove-filter-amount") { amountFilter = null }
                     } }
                     selectedType?.let { type -> item(key = "type") {
                         RemovableFilterChip(typeLabel(type), "remove-filter-type") { typeName = null }
@@ -325,7 +325,7 @@ internal fun TransactionsScreen(snapshot: LedgerSnapshot, month: YearMonth, onMo
                         }
                     }, second = { slot ->
                         Column(slot, horizontalAlignment = Alignment.End) {
-                            if (amount != null) AmountText(if (LocalAmountsHidden.current) "••••" else (if (amount > 0) "+" else "") + format(amount), color = balanceColor(amount))
+                            if (amount != null) AmountText(if (LocalAmountsHidden.current) "••••" else (if (amount >= 50) "+" else "") + format(amount), color = balanceColor(amount))
                             if (after != null) Text("${if (future) "預估餘額" else "餘額"} ${format(after)}", color = Muted, style = MaterialTheme.typography.bodySmall)
                         }
                     })
@@ -366,14 +366,21 @@ private fun CompactStat(label: String, value: Long, color: Color, modifier: Modi
 }
 
 @Composable
-internal fun QuickNamesManager(saved: List<String>, busy: Boolean, feedback: String?, onClose: () -> Unit, onSave: (List<String>) -> Unit) {
+internal fun QuickNamesManager(saved: List<String>, busy: Boolean, feedback: String?, onClose: () -> Unit, onSave: (List<String>) -> Unit, snapshot: LedgerSnapshot? = null) {
+    var managing by rememberSaveable { mutableStateOf(false) }
     var names by rememberSaveable { mutableStateOf(saved) }
     var newName by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<List<String>?>(null) }
     LaunchedEffect(saved) { if (pending == saved) onClose() }
+    if (managing && snapshot != null) {
+        EntryRuleManager(snapshot) { managing = false }
+        return
+    }
     EditorSheet("常用名稱", onClose) {
         Text("新增一般支出時，常用名稱也會帶入你記住的分類與付款帳戶。已手選的欄位、金額和日期會保留。", color = Muted)
+        if (snapshot != null) TextButton(onClick = { managing = true }, enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("manage-name-rules")) { Text("管理記住的分類與帳戶") }
         OutlinedTextField(newName, { newName = it }, Modifier.fillMaxWidth(), label = { Text("新增常用名稱") }, singleLine = true, enabled = !busy)
         OutlinedButton(onClick = {
             val name = newName.trim()

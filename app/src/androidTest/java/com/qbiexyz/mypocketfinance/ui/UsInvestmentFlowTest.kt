@@ -66,14 +66,16 @@ class UsInvestmentFlowTest {
             PocketFinanceTheme { CompositionLocalProvider(LocalAmountsHidden provides hidden) { YearDividends(events, portfolio, cutoff) } }
         }
         val summary = compose.onNodeWithTag("investment-year-dividends")
-        summary.assertTextContains("185.25", substring = true).performClick()
+        summary.assertTextContains("今年實收股息　NT$ 185")
+        compose.onNodeWithText("185.25", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        summary.performClick()
         compose.onNodeWithText("2026-06").assertExists()
-        compose.onNodeWithText("NT$ 60.25").assertExists()
+        compose.onNodeWithText("NT$ 60").assertExists()
         compose.onNodeWithText("NT$ 125").assertExists()
         compose.onNodeWithText("2025-12").assertDoesNotExist()
         compose.runOnIdle { hidden = true }
         summary.assertTextContains("••••", substring = true)
-        compose.onNodeWithText("NT$ 60.25").assertDoesNotExist()
+        compose.onNodeWithText("NT$ 60").assertDoesNotExist()
     }
 
     @Test fun holdingsMixUsesTwdMarketValuesAndHidesUnavailableOrPrivateWeights() {

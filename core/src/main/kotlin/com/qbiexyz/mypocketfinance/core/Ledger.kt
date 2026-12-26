@@ -153,6 +153,9 @@ object Ledger {
 
     fun formatAmount(minor: Long): String = BigDecimal.valueOf(minor, 2).toPlainString()
 
+    /** Never round the editable source, even when the read-only summary displays whole dollars. */
+    fun inputAmount(minor: Long): String = formatAmount(minor).removeSuffix(".00")
+
     private fun requireValid(snapshot: LedgerSnapshot) {
         val errors = validate(snapshot)
         require(errors.isEmpty()) { errors.joinToString("\n") }

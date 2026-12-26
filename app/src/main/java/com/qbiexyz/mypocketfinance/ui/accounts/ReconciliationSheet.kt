@@ -9,13 +9,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.core.*
-import java.math.BigDecimal
 import java.math.BigInteger
-import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 private data class ReconciliationBaseline(val fingerprint: String, val balance: Long)
 private data class PendingReconciliation(val baseline: ReconciliationBaseline, val actual: Long, val previousIds: Set<String>)
@@ -76,7 +73,7 @@ internal fun ReconciliationSheet(
             val difference = actualMinor.toBigInteger() - requireNotNull(baseline).balance.toBigInteger()
             PlanningCard("reconciliation-difference") {
                 Text(if (difference == BigInteger.ZERO) "金額相符" else "金額有差異", color = if (difference == BigInteger.ZERO) Mint else Coral, fontWeight = FontWeight.SemiBold)
-                Text("差額（實際 − 帳本）NT$ ${if (LocalAmountsHidden.current) "••••" else exactMoney(difference)}", color = if (difference == BigInteger.ZERO) Mint else Coral)
+                Text("差額（實際 − 帳本）${if (LocalAmountsHidden.current) "NT$ ••••" else TwdDisplay.difference(difference)}", color = if (difference == BigInteger.ZERO) Mint else Coral)
             }
         }
         Text("儲存核對結果只新增對帳紀錄，不會調整期初餘額，也不會產生調整交易。金額有差異時可先查看交易紀錄。", color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -105,6 +102,10 @@ internal fun ReconciliationSheet(
                 Text(checkedAt, color = Muted, style = MaterialTheme.typography.bodySmall)
                 Text(if (matched) "當時金額相符" else "當時金額有差異", fontWeight = FontWeight.Medium, color = if (matched) Mint else Coral)
                 Text("帳本 ${format(record.ledgerBalanceMinor)} · 實際 ${format(record.actualBalanceMinor)}", style = MaterialTheme.typography.bodySmall)
+                if (!matched && !LocalAmountsHidden.current) {
+                    val gap = record.actualBalanceMinor.toBigInteger() - record.ledgerBalanceMinor.toBigInteger()
+                    Text("差額 " + TwdDisplay.difference(gap), style = MaterialTheme.typography.bodySmall, color = Coral)
+                }
                 Text(if (isCurrent) "核對基準仍有效" else "帳本已變動，需重新核對", color = if (isCurrent) Muted else Coral, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -114,7 +115,7 @@ internal fun ReconciliationSheet(
 @Composable
 private fun ReconciliationMovementList(last: Reconciliation, changes: List<MovementChange>, credit: Boolean) {
     val hidden = LocalAmountsHidden.current
-    fun amount(row: CheckedMovement) = if (hidden) "••••" else (if (row.amountMinor > 0) "+" else "") + money(row.amountMinor)
+    fun amount(row: CheckedMovement) = if (hidden) "••••" else (if (row.amountMinor >= 50) "+" else "") + money(row.amountMinor)
     var limit by rememberSaveable(last.id) { mutableIntStateOf(12) }
     val checkedAt = Instant.parse(last.checkedAt).atZone(ZoneId.of("Asia/Taipei")).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -143,7 +144,3 @@ private fun ReconciliationMovementList(last: Reconciliation, changes: List<Movem
         if (changes.size > limit) TextButton(onClick = { limit += 12 }, modifier = Modifier.fillMaxWidth()) { Text("查看更多（剩餘 ${changes.size - limit} 筆）") }
     }
 }
-
-private fun exactMoney(minor: BigInteger): String = NumberFormat.getNumberInstance(Locale.TAIWAN).apply {
-    maximumFractionDigits = 2
-}.format(BigDecimal(minor, 2))

@@ -63,7 +63,14 @@ internal fun TransactionRow(tx: Transaction, snapshot: LedgerSnapshot, onClick: 
                 Text(annotated, Modifier.padding(top = 4.dp).testTag("search-snippet-${tx.id}"), color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } }, second = { slot -> Column(slot, horizontalAlignment = Alignment.End) {
-            AmountText((if (tx.type == TransactionType.INCOME || tx.type == TransactionType.REFUND) "+" else if (tx.type == TransactionType.EXPENSE) "−" else "") + format(categoryAmountMinor ?: tx.amountMinor), color = color, style = MaterialTheme.typography.bodyMedium)
+            val amount = format(categoryAmountMinor ?: tx.amountMinor)
+            val sign = when {
+                amount == "0" -> ""
+                tx.type == TransactionType.INCOME || tx.type == TransactionType.REFUND -> "+"
+                tx.type == TransactionType.EXPENSE -> "−"
+                else -> ""
+            }
+            AmountText(sign + amount, color = color, style = MaterialTheme.typography.bodyMedium)
             if (categoryAmountMinor != null && tx.splits.isNotEmpty()) {
                 Text("本次分類 ${format(categoryAmountMinor)}", color = Muted, style = MaterialTheme.typography.labelSmall)
                 Text("整筆 ${format(tx.amountMinor)}", color = Muted, style = MaterialTheme.typography.labelSmall)

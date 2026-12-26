@@ -60,7 +60,7 @@ internal fun UsInvestmentEditor(
     val firstDividendDay = rememberSaveable { original?.takeIf { it.kind == InvestmentKind.DIVIDEND }?.date ?: today().toString() }
     val initialDividend = inputAmount(original?.takeIf { it.kind == InvestmentKind.DIVIDEND }?.amountMinor)
     val initialGross = inputAmount(original?.us?.grossDividendUsdMinor)
-    val initialWithheld = original?.us?.withholdingUsdMinor?.let(Ledger::formatAmount).orEmpty()
+    val initialWithheld = original?.us?.withholdingUsdMinor?.let(Ledger::inputAmount).orEmpty()
     var kind by rememberSaveable { mutableStateOf(firstKind) }
     var date by rememberSaveable { mutableStateOf(firstDate) }
     var symbol by rememberSaveable { mutableStateOf(firstSymbol) }
@@ -261,7 +261,7 @@ private fun UsExecutionSummary(shares: String, price: String, amount: String) {
     val twd = runCatching { readInvestmentAmount(amount, "台幣實收付") }.getOrNull()
     val rate = twd?.toBigDecimal()?.divide(usd.toBigDecimal(), 4, RoundingMode.HALF_UP)
     val hidden = LocalAmountsHidden.current
-    val totalLabel = "成交 US$ ${moneyFormatter()(usd)}"
+    val totalLabel = "成交 US$ ${exactMoneyFormatter()(usd)}"
     val rateLabel = if (rate == null) "" else " · 含費稅實際匯率 ${if (hidden) "••••" else rate.toPlainString()}"
     Text(totalLabel + rateLabel, Modifier.testTag("investment-us-execution"), color = Muted, style = MaterialTheme.typography.bodySmall)
 }

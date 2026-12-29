@@ -47,7 +47,7 @@ internal fun TrashSheet(
         .sortedByDescending { Instant.parse(it.deletedAt) }
     EditorSheet("垃圾桶", { if (!busy) onClose() }) {
         Text("刪除後保留 30 天，期間不計入餘額、收支或預算。復原會保留原日期、分類與金額。", color = Muted)
-        Text("未到期紀錄會一併加密備份；還原備份不會重新起算 30 天。已保存的舊備份檔不會被改寫。", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("垃圾桶紀錄保留 30 天，還原後不重新起算。App 內備份已加密，手機匯出與 pCloud 的 ZIP 未加密。既有備份不會改寫。", color = Muted, style = MaterialTheme.typography.bodySmall)
         if (selected == null) feedback?.let { Text(it, color = Coral, modifier = Modifier.testTag("trash-feedback")) }
         if (entries.isEmpty()) Text("垃圾桶是空的", modifier = Modifier.testTag("trash-empty"))
         Column(Modifier.fillMaxWidth().testTag("trash-list")) {

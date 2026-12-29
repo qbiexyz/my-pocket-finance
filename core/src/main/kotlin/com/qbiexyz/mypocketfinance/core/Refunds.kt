@@ -10,10 +10,19 @@ object Refunds {
 
     fun remaining(snapshot: LedgerSnapshot, expense: Transaction, excludingId: String? = null): List<TransactionSplit> {
         val refunds = linked(snapshot, expense.id).filterNot { it.id == excludingId }
+        return remaining(expense, refunds)
+    }
+
+    private fun remaining(expense: Transaction, refunds: List<Transaction>): List<TransactionSplit> {
+        val used = mutableMapOf<String, BigInteger>()
+        refunds.forEach { refund ->
+            SplitTransactions.portions(refund).forEach { part ->
+                used[part.id] = (used[part.id] ?: BigInteger.ZERO) + part.amountMinor.toBigInteger()
+            }
+        }
         return SplitTransactions.portions(expense).map { part ->
-            val used = refunds.flatMap { SplitTransactions.portions(it) }.filter { it.id == part.id }
-                .fold(BigInteger.ZERO) { sum, item -> sum + item.amountMinor.toBigInteger() }
-            part.copy(amountMinor = (part.amountMinor.toBigInteger() - used).toLongExactCompat())
+            val left = part.amountMinor.toBigInteger() - (used[part.id] ?: BigInteger.ZERO)
+            part.copy(amountMinor = left.toLongExactCompat())
         }
     }
 
@@ -58,8 +67,14 @@ object Refunds {
                 if (original == null || original.categoryId != part.categoryId || part.amountMinor > original.amountMinor) errors += "退款項目或金額超出原消費"
             }
         }
-        snapshot.transactions.filter { it.type == TransactionType.EXPENSE }.forEach { expense ->
-            if (runCatching { remaining(snapshot, expense).any { it.amountMinor < 0 } }.getOrDefault(true)) errors += "累計退款不可超過原消費各項金額"
+        // Index active refunds once. Deleted refunds do not use credit until explicitly restored.
+        val activeRefunds = snapshot.transactions.asSequence().filter { it.refundedTransactionId != null }
+            .groupBy { it.refundedTransactionId }
+        snapshot.transactions.forEach { expense ->
+            if (expense.type != TransactionType.EXPENSE) return@forEach
+            val refunds = activeRefunds[expense.id] ?: return@forEach
+            if (runCatching { remaining(expense, refunds).any { it.amountMinor < 0 } }.getOrDefault(true))
+                errors += "累計退款不可超過原消費各項金額"
         }
         snapshot.trash.filter { it.groupId != null }.groupBy { it.groupId }.forEach { (group, entries) ->
             if (entries.none { it.transaction.id == group && it.transaction.type == TransactionType.EXPENSE && it.restoreWithGroup } ||

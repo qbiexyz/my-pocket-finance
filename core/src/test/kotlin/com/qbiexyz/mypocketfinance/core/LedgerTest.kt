@@ -125,7 +125,7 @@ class LedgerTest {
         )
         invalid.forEach { assertFalse(Ledger.validate(base.copy(transactions = listOf(it))).isEmpty(), it.toString()) }
         assertEquals(emptyList(), Ledger.validate(base.copy(transactions = listOf(expense(date = "2024-02-29")))))
-        assertFalse(Ledger.validate(base.copy(schemaVersion = 11)).isEmpty())
+        assertFalse(Ledger.validate(base.copy(schemaVersion = CURRENT_LEDGER_VERSION + 1)).isEmpty())
         assertFalse(Ledger.validate(base.copy(accounts = listOf(cash.copy(name = "")))).isEmpty())
         assertFalse(Ledger.validate(base.copy(categories = listOf(food.copy(major = "")))).isEmpty())
     }

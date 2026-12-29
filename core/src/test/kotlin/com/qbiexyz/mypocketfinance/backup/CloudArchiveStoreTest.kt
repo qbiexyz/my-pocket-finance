@@ -18,6 +18,35 @@ class CloudArchiveStoreTest {
         store.publish(name, value) { value.toByteArray() }
     }
 
+    @Test fun restoreChecksTheSelectedRevisionEvenWhenNameAndSizeAreUnchanged() {
+        val name = day(19)
+        publish(name, "first")
+        val previous = store.versions().single()
+        publish(name, "later")
+        val reads = drive.downloads
+        assertFailsWith<CloudException> { store.restore(name, previous) }
+        assertEquals(reads, drive.downloads)
+        val fresh = store.versions().single()
+        assertEquals("later", store.restore(name, fresh).decodeToString())
+        drive.afterRead = { drive.seed(name, "again") }
+        assertFailsWith<CloudException> { store.restore(name, fresh) }
+    }
+
+    @Test fun workbookCheckSharesOneListingAndNeverInvalidatesTheArchive() {
+        publish(day(19))
+        val lists = drive.listings
+        val missing = store.inventory(day(19))
+        assertEquals(lists + 1, drive.listings)
+        assertTrue(missing.archiveIntact)
+        assertEquals(CloudArchiveStore.WorkbookState.MISSING, missing.workbook)
+        publish(CloudArchiveStore.WORKBOOK)
+        assertEquals(CloudArchiveStore.WorkbookState.VERIFIED, store.inventory(day(19)).workbook)
+        drive.seed(CloudArchiveStore.WORKBOOK)
+        val changed = store.inventory(day(19))
+        assertTrue(changed.archiveIntact)
+        assertEquals(CloudArchiveStore.WorkbookState.CHANGED, changed.workbook)
+    }
+
     @Test fun sameDayReplacementAndGapKeepMostRecentEarlierVerifiedDay() {
         val foreign = listOf(day(22), "MyPocketFinance-2026-02-30.zip", "memo.zip", "mpf-upload-not-ours.tmp")
         foreign.forEach { drive.seed(it) }
@@ -171,7 +200,9 @@ class CloudArchiveStoreTest {
         var corruptRead = false
 
         override fun validate() = Unit
-        override fun list() = files.values.map { it.first }
+        var listings = 0
+        var afterRead: (() -> Unit)? = null
+        override fun list() = files.values.map { it.first }.also { listings++ }
         fun seed(name: String, data: String = name) = save(name, data.toByteArray())
         private fun save(name: String, bytes: ByteArray): CloudFile {
             ++serial
@@ -209,6 +240,7 @@ class CloudArchiveStoreTest {
             assertTrue(file.size <= maxBytes)
             downloads++
             val result = files.getValue(file.name).second.copyOf()
+            afterRead?.invoke()
             if (corruptRead) {
                 corruptRead = false
                 result[0] = result[0].inc()

@@ -128,6 +128,9 @@ internal fun InvestmentSheet(
                 val (held, closed) = remember(positions) { positions.partition { it.shares > 0 } }
                 PlanningCard("investment-summary", compact = true) {
                     PortfolioSummary(portfolio) { history = true }
+                    remember(held, today) { staleValuationLabel(held, today) }?.let {
+                        Text(it, Modifier.testTag("portfolio-stale"), color = Caution, style = MaterialTheme.typography.bodySmall)
+                    }
                     if (onRefresh != null) MarketStatus(snapshot, held, onRefresh)
                 }
                 SectionTitle("持股 · ${held.size} 檔") {
@@ -343,10 +346,11 @@ private fun InvestmentHistory(
                         fontWeight = FontWeight.Medium)
                     val us = event.us
                     val unit = if (us == null) "" else "US$ "
+                    val future = event.cashDate > today.toString()
                     val detail = when (event.kind) {
                         InvestmentKind.BUY, InvestmentKind.SELL -> "${if (hide) "••••" else holdingShares(event.shares)} 股 × $unit${precise(event.priceMinor)}"
                         InvestmentKind.QUOTE -> "每股 $unit${precise(event.priceMinor)}"
-                        InvestmentKind.DIVIDEND -> (if (us == null) "NT$ " else "實收 NT$ ") + format(event.amountMinor)
+                        InvestmentKind.DIVIDEND -> (if (future) "預計 NT$ " else "實收 NT$ ") + format(event.amountMinor)
                         else -> "NT$ ${format(event.amountMinor)}"
                     }
                     val date = when {
@@ -376,10 +380,9 @@ private fun InvestmentHistory(
                         }
                         val cash = when {
                             event.awaitingTwdSettlement -> "待確認台幣收付"
-                            !trade -> "股息入帳"
+                            !trade -> if (future) "股息預計入帳" else "股息入帳"
                             else -> {
                                 val net = Investments.settlementMinor(event)
-                                val future = event.cashDate > today.toString()
                                 val label = when {
                                     net < 0 -> if (future) "待扣" else "實扣"
                                     else -> if (future) "待收" else "實收"
@@ -388,7 +391,7 @@ private fun InvestmentHistory(
                             }
                         }
                         Text("$bank · $cash", Modifier.testTag("investment-cash-line-${event.id}"),
-                            color = if (event.awaitingTwdSettlement) Caution else Muted, style = MaterialTheme.typography.bodySmall)
+                            color = if (event.awaitingTwdSettlement || future) Caution else Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 Icon(Icons.Default.ChevronRight, "編輯紀錄", tint = Muted)

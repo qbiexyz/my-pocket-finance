@@ -53,6 +53,9 @@ class PortfolioOverviewFlowTest {
         assertEquals(null, close.valuationNotice(day.plusDays(6)))
         assertEquals("估值距今 7 天", close.valuationNotice(day.plusDays(7)))
         assertEquals(null, close.copy(shares = 0).valuationNotice(day.plusDays(7)))
+        assertNull(staleValuationLabel(listOf(close), day.plusDays(6)))
+        assertEquals("1 檔估值或匯率已達 7 天，最早 $day",
+            staleValuationLabel(listOf(close, close.copy(shares = 0)), day.plusDays(7)))
     }
 
     @Test fun soldPositionsFoldAndCurrentAndHistoricalAveragesAreMasked() {

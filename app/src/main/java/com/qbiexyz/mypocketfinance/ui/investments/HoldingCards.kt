@@ -38,6 +38,16 @@ internal fun InvestmentPosition.valuationDates(): String {
     ).joinToString(" · ")
 }
 
+private fun InvestmentPosition.oldestValuationDate() = listOfNotNull(priceDate, us?.rateDate).minOrNull()
+
+internal fun staleValuationLabel(held: List<InvestmentPosition>, asOf: java.time.LocalDate): String? {
+    val cutoff = asOf.minusDays(7).toString()
+    val stale = held.asSequence().filter { it.shares > 0L }.mapNotNull { it.oldestValuationDate() }
+        .filter { it <= cutoff }.toList()
+    if (stale.isEmpty()) return null
+    return "${stale.size} 檔估值或匯率已達 7 天，最早 ${stale.min()}"
+}
+
 internal fun InvestmentPosition.valuationNotice(asOf: java.time.LocalDate): String? {
     if (shares <= 0L) return null
     val details = us
@@ -46,7 +56,7 @@ internal fun InvestmentPosition.valuationNotice(asOf: java.time.LocalDate): Stri
         else -> "缺估值或匯率"
     }
     if (priceSource == "成交價") return "暫用成交價估算"
-    val oldest = listOfNotNull(priceDate, us?.rateDate).minOrNull() ?: return null
+    val oldest = oldestValuationDate() ?: return null
     val age = asOf.toEpochDay() - java.time.LocalDate.parse(oldest).toEpochDay()
     if (age < 7) return null
     val kind = when {

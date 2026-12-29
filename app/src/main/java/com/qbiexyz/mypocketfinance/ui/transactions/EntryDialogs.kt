@@ -10,6 +10,43 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.ai.AiEntryDraft
 import com.qbiexyz.mypocketfinance.core.*
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EntryDatePicker(date: String, busy: Boolean, cancel: () -> Unit, choose: (String) -> Unit) {
+    val selected = runCatching { LocalDate.parse(date) }.getOrNull()?.takeIf { it.year in 1..9999 } ?: today()
+    // Imported dates can be outside Material's default year range.
+    val defaultYears = DatePickerDefaults.YearRange
+    val years = minOf(selected.year, defaultYears.first)..maxOf(selected.year, defaultYears.last)
+    val picker = rememberDatePickerState(
+        initialSelectedDateMillis = selected.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        yearRange = years
+    )
+    DatePickerDialog(onDismissRequest = cancel, confirmButton = {
+        TextButton(enabled = !busy && picker.selectedDateMillis != null, onClick = {
+            picker.selectedDateMillis?.let { choose(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
+        }) { Text("確認") }
+    }, dismissButton = { TextButton(onClick = cancel) { Text("取消") } }) { DatePicker(picker) }
+}
+
+@Composable
+internal fun ConfirmDiscardEntry(busy: Boolean, cancel: () -> Unit, discard: () -> Unit) {
+    AlertDialog(onDismissRequest = cancel, title = { Text("尚未儲存") },
+        text = { Text("這筆內容已變更，離開會放棄本次編輯。") },
+        confirmButton = { TextButton(onClick = cancel, enabled = !busy) { Text("繼續編輯") } },
+        dismissButton = { TextButton(onClick = discard, enabled = !busy) { Text("放棄離開", color = Coral) } })
+}
+
+@Composable
+internal fun ConfirmDiscardSplits(count: Int, busy: Boolean, cancel: () -> Unit, discard: () -> Unit) {
+    AlertDialog(onDismissRequest = cancel, title = { Text("改回單一分類？") },
+        text = { Text("$count 筆拆分內容將從此表單移除，整筆金額保持不變。儲存前不會變更原交易。") },
+        confirmButton = { TextButton(onClick = discard, enabled = !busy) { Text("改為單一分類") } },
+        dismissButton = { TextButton(onClick = cancel) { Text("保留拆分") } })
+}
 
 @Composable
 internal fun ConfirmAiDraft(
@@ -45,16 +82,20 @@ internal fun ConfirmAiDraft(
 
 @Composable
 internal fun ConfirmFavorite(
-    item: Favorite?, keepAmount: Boolean, split: Boolean, busy: Boolean, cancel: () -> Unit, apply: (Favorite) -> Unit
+    plan: FavoritePlan?, split: Boolean, busy: Boolean, cancel: () -> Unit, apply: (FavoritePlan) -> Unit
 ) {
     AlertDialog(onDismissRequest = { if (!busy) cancel() }, title = { Text("套用常用範本？") }, text = {
-        Text(when {
-            item == null -> "這個常用項目已不存在，請重新選擇。"
-            keepAmount -> "保留已輸入的金額與日期，其餘內容改用「${item.title}」。"
-            else -> "將以「${item.title}」取代目前內容${if (split) "與拆分項目" else ""}，保留已選日期。"
-        })
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(when {
+                plan == null -> "這個常用項目已不存在，請重新選擇。"
+                split -> "將以「${plan.item.title}」取代目前內容與拆分項目，保留已選日期。"
+                else -> "名稱與備註改用「${plan.item.title}」，保留已選日期。"
+            })
+            if (plan != null) Text(plan.summary(exactMoneyFormatter()),
+                Modifier.testTag("favorite-preview"), style = MaterialTheme.typography.bodyMedium, color = Accent)
+        }
     }, confirmButton = {
-        TextButton(onClick = { if (item != null) apply(item) }, enabled = !busy && item != null,
+        TextButton(onClick = { if (plan != null) apply(plan) }, enabled = !busy && plan != null,
             modifier = Modifier.testTag("confirm-apply-favorite")) { Text("套用") }
     }, dismissButton = {
         TextButton(onClick = cancel, enabled = !busy, modifier = Modifier.testTag("cancel-apply-favorite")) { Text("保留目前內容") }

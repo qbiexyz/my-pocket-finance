@@ -47,7 +47,10 @@ internal fun PlanningScreen(
     onUndoSkip: (String, String) -> Unit = { _, _ -> },
     onBudgetTransactions: (MonthlyBudget) -> Unit = {},
     focusRuleId: String? = null, focusDueDate: String? = null,
-    onTransaction: (Transaction) -> Unit = {}
+    onTransaction: (Transaction) -> Unit = {},
+    onLink: (DueOccurrence, RecurringMatch) -> Unit = { _, _ -> },
+    onUnlink: (RecurringOccurrence) -> Unit = {},
+    onReceipt: (String) -> Unit = {}
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val panelState = rememberSaveableStateHolder()
@@ -62,7 +65,8 @@ internal fun PlanningScreen(
         panelState.SaveableStateProvider(tab) {
             when (tab) {
                 0 -> RecurringPanel(snapshot, busy, feedback, onSaveRule, onConfirm, onSkip, onRequestNotifications,
-                    notificationsEnabled, onUndoSkip, onTransaction, focusRuleId, focusDueDate)
+                    notificationsEnabled, onUndoSkip, onTransaction, focusRuleId, focusDueDate,
+                    onLink, onUnlink, onReceipt)
                 1 -> BudgetsPanel(snapshot, busy, feedback, onSaveBudget, onDeleteBudget, onCopyBudgets, onBudgetTransactions)
                 2 -> GoalsPanel(snapshot, busy, feedback, onSaveGoal, onAllocate, onDeleteGoal)
             }
@@ -135,8 +139,8 @@ internal fun PlanningErrors(error: String?, feedback: String?) {
 }
 
 @Composable
-internal fun PlanningCard(tag: String? = null, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    Card(if (tag == null) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().testTag(tag), colors = CardDefaults.cardColors(containerColor = Panel)) {
+internal fun PlanningCard(tag: String? = null, compact: Boolean = false, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Card(if (tag == null) modifier.fillMaxWidth() else modifier.fillMaxWidth().testTag(tag), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp), content = content)
     }

@@ -70,7 +70,7 @@ class PlanningPersistenceTest {
         val migrated = repository.snapshot()
 
         assertEquals(7, database.openHelper.readableDatabase.version)
-        assertEquals(10, migrated.schemaVersion)
+        assertEquals(CURRENT_LEDGER_VERSION, migrated.schemaVersion)
         assertEquals(PlanningData(), migrated.planning)
         assertEquals(emptyList<String>(), SnapshotChecks.compare(original, migrated))
         assertEquals(Ledger.balances(original), Ledger.balances(migrated))
@@ -108,6 +108,29 @@ class PlanningPersistenceTest {
         repository.replace(decoded, requireEmpty = false)
         assertEquals(expected.planning, repository.snapshot().planning)
         assertEquals(Ledger.balances(expected), Ledger.balances(repository.snapshot()))
+    }
+
+    @Test fun linkPersistsAcrossReopenAndRestoreWithoutRewritingTheTransaction() = runBlocking {
+        val original = withRule().let { it.copy(transactions = listOf(it.transactions.single().copy(date = "2026-09-15"))) }
+        val due = Planning.pending(original, today).first()
+        val review = RecurringPayments(original, today).candidates(due).single()
+        repository.replace(original, requireEmpty = true)
+        repository.mutate { Planning.link(it, due, review, today) }
+        expectFailure<IllegalArgumentException> { repository.mutate { Planning.link(it, due, review, today) } }
+        database.close()
+        openRepository()
+        val reopened = repository.snapshot()
+        val occurrence = reopened.planning.occurrences.single()
+        assertEquals(OccurrenceStatus.LINKED, occurrence.status)
+        assertEquals("original", occurrence.transactionId)
+        assertEquals(original.transactions, reopened.transactions)
+        repository.replace(encryptedRoundTrip(reopened), requireEmpty = false)
+        assertEquals(reopened.planning, repository.snapshot().planning)
+        repository.mutate { Planning.unlink(it, occurrence) }
+        val after = repository.snapshot()
+        assertEquals(original.transactions, after.transactions)
+        assertEquals(original.planning, after.planning)
+        assertEquals(Ledger.balances(original), Ledger.balances(after))
     }
 
     @Test fun concurrentCardPaymentAndRestoreUseTheSameRepaymentOnce() = runBlocking {
@@ -149,7 +172,7 @@ class PlanningPersistenceTest {
         repository.replace(restored, requireEmpty = false)
 
         val actual = repository.snapshot()
-        assertEquals(10, actual.schemaVersion)
+        assertEquals(CURRENT_LEDGER_VERSION, actual.schemaVersion)
         assertEquals(PlanningData(), actual.planning)
         assertEquals(emptyList<String>(), SnapshotChecks.compare(legacy, actual))
         assertEquals(Ledger.balances(legacy), Ledger.balances(actual))

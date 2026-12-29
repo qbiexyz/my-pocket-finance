@@ -33,7 +33,7 @@ internal fun reviewItems(snapshot: LedgerSnapshot, today: LocalDate, days: List<
         .groupBy { it.cardId }.forEach { (id, bills) ->
             add(ReviewItem(ReviewKind.BILL, id, "信用卡繳款 · ${names[id].orEmpty()}（${bills.size} 期）"))
         }
-    val pending = Planning.pending(snapshot, today)
+    val pending = PlanningProjection(snapshot).due(today)
     if (pending.isNotEmpty()) {
         val possible = pending.count { RecurringDuplicates.matches(snapshot, it.rule, it.dueDate).isNotEmpty() }
         val hint = if (possible == 0) "" else " · $possible 筆可能已記"
@@ -49,12 +49,21 @@ internal fun ReviewSheet(items: List<ReviewItem>, close: () -> Unit, open: (Revi
     EditorSheet("待核對", close) {
         if (items.isEmpty()) Text("目前沒有待核對項目")
         Column(Modifier.fillMaxWidth().animateContentSize(tween(MOTION_MS)), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items.forEach { item ->
-                key(item.kind, item.id) {
-                    OutlinedButton(onClick = { open(item) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("review-${item.kind}-${item.id}")) {
-                        Text(item.label, Modifier.weight(1f))
-                        Icon(Icons.Default.ChevronRight, null)
+            items.groupBy { item ->
+                when (item.kind) {
+                    ReviewKind.FUNDING, ReviewKind.USD -> "資金與交割"
+                    ReviewKind.BILL, ReviewKind.RECURRING -> "帳單與固定收支"
+                    ReviewKind.FOREIGN -> "外幣刷卡"
+                }
+            }.forEach { (section, group) ->
+                Text(section, color = Muted, style = MaterialTheme.typography.labelLarge)
+                group.forEach { item ->
+                    key(item.kind, item.id) {
+                        OutlinedButton(onClick = { open(item) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("review-${item.kind}-${item.id}")) {
+                            Text(item.label, Modifier.weight(1f))
+                            Icon(Icons.Default.ChevronRight, null)
+                        }
                     }
                 }
             }

@@ -65,11 +65,11 @@ class SchemaFourCompatibilityTest {
             assertTrue(old.trash.isEmpty())
             assertTrue(old.transactions.single().splits.isEmpty())
             val upgraded = old.currentFormat()
-            assertEquals(10, upgraded.schemaVersion)
+            assertEquals(CURRENT_LEDGER_VERSION, upgraded.schemaVersion)
             assertEquals(old.copy(schemaVersion = CURRENT_LEDGER_VERSION), upgraded)
             assertEquals(emptyList(), SnapshotChecks.compare(old, upgraded))
         }
-        assertEquals(10, LedgerSnapshot().schemaVersion)
+        assertEquals(11, LedgerSnapshot().schemaVersion)
     }
 
     @Test fun `old schema claims cannot hide split or trash data before upgrade`() {
@@ -83,7 +83,7 @@ class SchemaFourCompatibilityTest {
                 assertFailsWith<IllegalArgumentException> { snapshot.currentFormat() }
             }
         }
-        assertFailsWith<IllegalArgumentException> { base.copy(schemaVersion = 11).currentFormat() }
+        assertFailsWith<IllegalArgumentException> { base.copy(schemaVersion = CURRENT_LEDGER_VERSION + 1).currentFormat() }
     }
 
     @Test fun `encrypted schema4 roundtrip contains full split rows active and in trash`() {

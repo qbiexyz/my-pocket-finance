@@ -59,4 +59,23 @@ class RecentCategoriesTest {
             trash = listOf(DeletedTransaction(matching, "2026-10-03T00:00:00Z")))
         assertEquals(listOf("c"), RecentCategories.forEntry(snapshot, "飲料").map { it.id })
     }
+
+    @Test fun oneIndexServesRepeatedTitleQueriesAndPaymentShortcutsAcrossArchivedReferences() {
+        val rows = listOf("a", "b", "c", "d", "old").mapIndexed { i, category ->
+            tx(i.toString(), category, "2026-10-0${i + 1}T00:00:00Z").copy(
+                title = if (i == 0 || i == 1) "Coffee" else "其他",
+                fromAccountId = if (i == 4) "closed" else if (i == 0) "bank" else "cash")
+        }
+        val snapshot = LedgerSnapshot(categories = categories, transactions = rows, accounts = listOf(
+            Account("cash", "現金", AccountKind.CASH), Account("bank", "銀行", AccountKind.BANK),
+            Account("closed", "舊帳戶", AccountKind.BANK, archived = true)))
+        val index = RecentCategories.index(snapshot)
+        assertEquals(listOf("cash", "bank"), index.paymentAccounts.map { it.id })
+        assertEquals(listOf("b", "a", "d"), index.forTitle("  COFFEE ").map { it.id })
+        assertEquals(listOf("d", "c", "b"), index.forTitle("coff").map { it.id })
+        assertEquals(index.forTitle("coffee"), index.forTitle("Coffee"))
+        val updated = RecentCategories.index(snapshot.copy(transactions = rows.drop(1)))
+        assertEquals(listOf("b", "d", "c"), updated.forTitle("coffee").map { it.id })
+        assertEquals(listOf("cash"), updated.paymentAccounts.map { it.id })
+    }
 }

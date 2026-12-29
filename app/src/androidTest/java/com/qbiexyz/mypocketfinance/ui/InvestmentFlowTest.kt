@@ -50,8 +50,8 @@ class InvestmentFlowTest {
         compose.onNodeWithTag(tag).performScrollTo().performTextReplacement(value)
 
     private fun choose(label: String, option: String) {
-        compose.onNodeWithContentDescription(label).performScrollTo().performClick()
-        compose.onNodeWithText(option).performClick()
+        compose.tapAfterScroll(compose.onNodeWithContentDescription(label))
+        compose.waitForInputLayout(compose.onNodeWithText(option)).assertIsEnabled().performClick()
         compose.onNodeWithContentDescription(label).assertTextContains(option, substring = true)
     }
 

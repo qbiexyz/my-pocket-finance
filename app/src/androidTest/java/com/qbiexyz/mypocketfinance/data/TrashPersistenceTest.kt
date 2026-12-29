@@ -92,7 +92,7 @@ class TrashPersistenceTest {
         val migrated = repository.snapshot()
 
         assertEquals(7, database.openHelper.readableDatabase.version)
-        assertEquals(10, migrated.schemaVersion)
+        assertEquals(CURRENT_LEDGER_VERSION, migrated.schemaVersion)
         assertTrue(migrated.trash.isEmpty())
         assertEquals(emptyList<String>(), SnapshotChecks.compare(original, migrated))
         expected.forEach { (table, rows) -> assertEquals("Migration rewrote $table", rows, payloads(table)) }
@@ -186,7 +186,7 @@ class TrashPersistenceTest {
             repository.replace(restored, requireEmpty = false)
 
             val actual = repository.snapshot()
-            assertEquals(10, actual.schemaVersion)
+            assertEquals(CURRENT_LEDGER_VERSION, actual.schemaVersion)
             assertTrue(actual.trash.isEmpty())
             assertTrue(actual.transactions.all { it.splits.isEmpty() })
             assertEquals(emptyList<String>(), SnapshotChecks.compare(legacy, actual))

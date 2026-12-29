@@ -75,7 +75,7 @@ internal fun SettingsScreen(
     val cloudLedger = health.cloudLedger
     val pending = if (!linked || cloudLedger == null) null else key(snapshot, cloudLedger) {
         produceState<Boolean?>(null) {
-            value = withContext(Dispatchers.Default) { BackupContent.of(snapshot).ledger != cloudLedger }
+            value = withContext(Dispatchers.Default) { BackupContent.ledgerDigest(snapshot) != cloudLedger }
         }.value
     }
     val dailyTime = "%02d:%02d".format(Locale.ROOT, backupTimeMinutes / 60, backupTimeMinutes % 60)
@@ -156,7 +156,7 @@ internal fun SettingsScreen(
             modifier = Modifier.testTag("confirm-disconnect")) { Text("中斷連線", color = Coral) } },
         dismissButton = { TextButton(onClick = { disconnect = false }) { Text("取消") } })
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().financePageMotion(page.ordinal)) {
         if (page != SettingsPage.HOME) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { page = SettingsPage.HOME }, modifier = Modifier.testTag("settings-back")) {

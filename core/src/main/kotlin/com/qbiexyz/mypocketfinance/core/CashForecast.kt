@@ -99,7 +99,7 @@ object CashForecast {
             val label = when (event.kind) {
                 InvestmentKind.BUY -> "買進交割"
                 InvestmentKind.SELL -> "賣出交割"
-                InvestmentKind.DIVIDEND -> "股息入帳"
+                InvestmentKind.DIVIDEND -> "股息預計入帳"
                 InvestmentKind.DEPOSIT -> "券商入金"
                 InvestmentKind.WITHDRAW -> "券商出金"
                 InvestmentKind.QUOTE -> continue
@@ -122,7 +122,7 @@ object CashForecast {
 
         val plans = PlanningProjection(snapshot)
         val late = mutableMapOf<String, OverdueExpenses>()
-        for ((item, matched) in plans.pending(null, today.minusDays(1), banks.keys, expensesOnly = true)) {
+        for ((item, matched) in plans.pending(null, today.minusDays(1), banks.keys, expensesOnly = true, asOf = today)) {
             if (matched) continue
             val id = item.rule.accountId
             val prior = late[id] ?: OverdueExpenses()
@@ -130,7 +130,7 @@ object CashForecast {
             late[id] = OverdueExpenses(prior.count + 1, prior.amountMinor + item.rule.amountMinor.toBigInteger(),
                 if (oldest == null || item.dueDate < oldest.dueDate) item else oldest)
         }
-        for ((item, matched) in plans.pending(today, end, banks.keys)) {
+        for ((item, matched) in plans.pending(today, end, banks.keys, asOf = today)) {
             if (matched) continue
             val (rule, date) = item
             val amount = if (rule.type == TransactionType.INCOME) rule.amountMinor else -rule.amountMinor
@@ -179,6 +179,10 @@ object CashForecast {
 
     fun firstShortfall(days: List<AccountForecastDay>): AccountForecastDay? =
         days.asSequence().filter { it.showInDetails && it.knownGapMinor.signum() > 0 }.minByOrNull { it.date }
+
+    /** Includes the opening day. If the same low persists, show when it was first reached. */
+    fun minimum(days: List<AccountForecastDay>): AccountForecastDay =
+        days.minWith(compareBy<AccountForecastDay> { it.conservativeMinor }.thenBy { it.date })
 
     fun warning(days: List<AccountForecastDay>): AccountForecastDay? = days.asSequence()
         .filter { it.showInDetails && it.risk > 0 }

@@ -20,6 +20,7 @@ object Ledger {
     fun validate(snapshot: LedgerSnapshot): List<String> {
         val errors = mutableListOf<String>()
         if (snapshot.schemaVersion !in 1..CURRENT_LEDGER_VERSION) errors += "不支援的帳本格式版本：${snapshot.schemaVersion}"
+        if (snapshot.schemaVersion < 11 && snapshot.usesVersionEleven()) errors += "舊版帳本不可包含固定收支連結"
         if (snapshot.schemaVersion < 10 && snapshot.usesVersionTen()) errors += "舊版帳本不可包含新版信用卡與美股資料"
         if (snapshot.schemaVersion < 9 && (snapshot.investments.any { it.us != null } || snapshot.planning.reconciliations.any { it.movements != null })) errors += "舊版帳本不可包含美股或對帳明細基準"
         if (snapshot.schemaVersion < 8 && snapshot.investments.any { it.autoSettlement }) errors += "舊版帳本不可指定自動交割日"
@@ -253,7 +254,7 @@ object Ledger {
         return balances
     }
 
-    private fun summarize(transactions: List<Transaction>): MonthSummary {
+    internal fun summarize(transactions: List<Transaction>): MonthSummary {
         var income = 0L
         var expense = 0L
         var refunds = 0L

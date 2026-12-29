@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -13,13 +15,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.core.Account
 import com.qbiexyz.mypocketfinance.core.Category
 import com.qbiexyz.mypocketfinance.core.LedgerSnapshot
-import com.qbiexyz.mypocketfinance.core.TransactionType
-import java.time.Instant
+import com.qbiexyz.mypocketfinance.core.RecentCategories
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Large ledgers can be indexed while the amount field and keyboard open. Never show an old ledger's choices. */
+@Composable
+internal fun rememberEntrySuggestions(snapshot: LedgerSnapshot): RecentCategories.Index? {
+    val result = remember(snapshot.transactions, snapshot.accounts, snapshot.categories) {
+        mutableStateOf(if (snapshot.transactions.size <= 256) RecentCategories.index(snapshot) else null)
+    }
+    LaunchedEffect(result) {
+        if (result.value == null) result.value = withContext(Dispatchers.Default) { RecentCategories.index(snapshot) }
+    }
+    return result.value
+}
+
+@Composable
+internal fun ShortcutSearch(label: String, tag: String, value: String, onChange: (String) -> Unit) {
+    val dismiss = inputDismissAction()
+    OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { dismiss() }),
+        modifier = Modifier.fillMaxWidth().testTag(tag))
+}
 
 @Composable
 internal fun QuickNamesRow(
@@ -41,9 +66,8 @@ internal fun QuickNamesRow(
     }
     if (showAll) SelectionSheet("常用名稱", { showAll = false }) {
         var query by rememberSaveable { mutableStateOf("") }
-        if (names.size > 4) OutlinedTextField(query, { query = it }, label = { Text("搜尋常用名稱") },
-            singleLine = true, modifier = Modifier.fillMaxWidth().testTag("entry-name-search"))
-        val found = names.filter { it.contains(query.trim(), ignoreCase = true) }
+        if (names.size > 4) ShortcutSearch("搜尋常用名稱", "entry-name-search", query) { query = it }
+        val found = names.filter { names.size <= 4 || it.contains(query.trim(), ignoreCase = true) }
         if (found.isEmpty()) Text("找不到相符名稱，請換個關鍵字。", color = Muted)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = pickerHeight())
             .testTag("entry-name-options")) {
@@ -78,19 +102,7 @@ internal fun CategoryShortcuts(recent: List<Category>, selectedId: String?, enab
 }
 
 @Composable
-internal fun RecentPaymentAccounts(snapshot: LedgerSnapshot, selectedId: String?, enabled: Boolean, onSelect: (Account) -> Unit) {
-    val recent = remember(snapshot.accounts, snapshot.transactions) {
-        val accounts = snapshot.accounts.filterNot { it.archived }.associateBy { it.id }
-        val lastUse = mutableMapOf<String, Instant>()
-        for (tx in snapshot.transactions) {
-            val id = tx.fromAccountId ?: continue
-            if (tx.type != TransactionType.EXPENSE || id !in accounts) continue
-            val saved = runCatching { Instant.parse(tx.updatedAt) }.getOrNull()
-                ?: runCatching { Instant.parse(tx.createdAt) }.getOrDefault(Instant.EPOCH)
-            if (lastUse[id]?.let { it >= saved } != true) lastUse[id] = saved
-        }
-        lastUse.keys.sortedByDescending { lastUse[it] }.take(3).mapNotNull(accounts::get)
-    }
+internal fun RecentPaymentAccounts(recent: List<Account>, selectedId: String?, enabled: Boolean, onSelect: (Account) -> Unit) {
     if (recent.none { it.id != selectedId }) return
     LazyRow(Modifier.fillMaxWidth().testTag("entry-quick-accounts"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(recent, key = { it.id }) { account ->

@@ -9,10 +9,15 @@ import java.time.format.DateTimeFormatter
 object RestoreComparison {
     private val format = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.of("Asia/Taipei"))
 
-    fun describe(current: LedgerSnapshot, incoming: LedgerSnapshot): String = buildList {
+    fun describe(current: LedgerSnapshot, incoming: LedgerSnapshot,
+                 today: java.time.LocalDate = java.time.LocalDate.now(ZoneId.of("Asia/Taipei"))): String = buildList {
+        val cutoff = today.toString()
+        fun latest(data: LedgerSnapshot) =
+            data.transactions.asSequence().map { it.date }.filter { it <= cutoff }.maxOrNull() ?: "尚無"
         val stamp = runCatching { format.format(Instant.parse(incoming.exportedAt)) }.getOrNull()
         if (stamp != null) add("備份建立於 $stamp（台北）")
         add("目前 → 還原後")
+        add("最後入帳日（不含預登）　${latest(current)} → ${latest(incoming)}")
         add(compare("交易", current.transactions, incoming.transactions) { it.id })
         if (current.investments.isNotEmpty() || incoming.investments.isNotEmpty())
             add(compare("投資", current.investments, incoming.investments, ordered = true) { it.id })

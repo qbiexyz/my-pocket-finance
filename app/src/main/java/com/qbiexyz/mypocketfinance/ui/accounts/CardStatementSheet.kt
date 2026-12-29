@@ -21,6 +21,7 @@ internal fun CardStatementSheet(
     onSaveSetup: (CardBillingSetup) -> Unit, onSaveBill: (CardBill, CardBill?) -> Unit,
     onConfirm: (CardBill, CardPaymentReview) -> Unit, requestedMonth: String? = null,
     onStatementItem: ((Transaction, CardBill) -> Unit)? = null,
+    onForecast: (() -> Unit)? = null,
     foreignItems: @Composable (CardBill) -> Unit = {}
 ) {
     val card = snapshot.accounts.find { it.id == cardId } ?: return
@@ -55,7 +56,7 @@ internal fun CardStatementSheet(
             val template = stored ?: setup?.let { CardStatements.template(it, month) }
             if (template == null) Text("本月沒有已儲存的帳單。", color = Muted)
             else key(cardId, monthText) {
-                StatementForm(snapshot, template, stored, busy, feedback, today, onSaveBill, onConfirm, onStatementItem, foreignItems)
+                StatementForm(snapshot, template, stored, busy, feedback, today, onSaveBill, onConfirm, onStatementItem, onForecast, foreignItems)
             }
         }
     }
@@ -99,6 +100,7 @@ private fun CardSetupForm(snapshot: LedgerSnapshot, card: Account, busy: Boolean
 private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: CardBill?, busy: Boolean, feedback: String?,
     today: LocalDate, onSave: (CardBill, CardBill?) -> Unit, onConfirm: (CardBill, CardPaymentReview) -> Unit,
     onStatementItem: ((Transaction, CardBill) -> Unit)?,
+    onForecast: (() -> Unit)?,
     foreignItems: @Composable (CardBill) -> Unit) {
     val dismissInput = inputDismissAction()
     val hide = LocalAmountsHidden.current
@@ -192,8 +194,14 @@ private fun StatementForm(snapshot: LedgerSnapshot, template: CardBill, stored: 
     if (remaining.signum() >= 0) PlanningCard {
         val afterDebit = bankBalance.toBigInteger() - remaining
         Text("$bankName · " + (if (scheduled.isEmpty()) "尚待扣款" else "未核銷（含預登）") + " ${outstanding(remaining)}")
-        Text("依目前餘額，扣後預估 NT$ ${display(afterDebit)}", color = Muted)
+        Text("僅扣本期未繳款，預估餘額 NT$ ${display(afterDebit)}", color = Muted)
         if (remaining.signum() > 0 && afterDebit.signum() < 0) Text("尚差 ${outstanding(afterDebit)}", color = Coral)
+        if (onForecast != null && remaining.signum() > 0 && selected.toSet() == suggested.mapTo(hashSetOf()) { it.id }) {
+            if (due > today.plusDays(7).toString())
+                Text("本期扣款日在預估範圍外。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { dismissInput(); onForecast() }, enabled = !busy,
+                modifier = Modifier.testTag("bill-forecast")) { Text("查看未來 7 天全部收付") }
+        }
     } else Text("勾選的繳款超過本期應繳。", color = Coral)
     val allowed = close <= today.toString() && remaining.signum() >= 0 && (remaining.signum() == 0 || due <= today.toString())
     Button({ confirming = review }, enabled = !busy && allowed, modifier = Modifier.fillMaxWidth().testTag("bill-confirm")) {

@@ -39,7 +39,7 @@ internal fun BackupHealth.workbookStatus(step: BackupStep?): CopyStatus = when (
     null -> when {
         excelError != null -> CopyStatus(CopyState.RETRY, "待重試")
         excelBehind -> CopyStatus(CopyState.RETRY, "待更新")
-        excelTime != null -> CopyStatus(CopyState.VERIFIED, excelTime)
+        excelTime != null -> CopyStatus(CopyState.VERIFIED, "上次驗證 $excelTime")
         else -> CopyStatus(CopyState.NOT_YET, "尚未更新")
     }
 }

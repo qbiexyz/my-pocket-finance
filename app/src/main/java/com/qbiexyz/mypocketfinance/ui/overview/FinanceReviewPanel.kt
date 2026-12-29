@@ -24,7 +24,7 @@ import java.util.Locale
 internal fun FinanceReviewPanel(
     snapshot: LedgerSnapshot, asOf: LocalDate, weekStart: String?, thresholdMinor: Long,
     onTransaction: (Transaction) -> Unit, onInvestment: (String) -> Unit, onForecast: () -> Unit, onReview: () -> Unit,
-    reviewPeriod: MonthRange? = null
+    reviewPeriod: MonthRange? = null, onInvestmentEvent: ((String) -> Unit)? = null
 ) {
     if (reviewPeriod != null && weekStart == null) {
         var periodMode by rememberSaveable(reviewPeriod.start.toString(), reviewPeriod.end.toString()) { mutableStateOf(true) }
@@ -46,6 +46,19 @@ internal fun FinanceReviewPanel(
     FinancialAdvisorPanel(snapshot, AiUiState(), {}, null, onTransaction, onInvestment, asOf) {
         val forecast = rememberForecast(snapshot, asOf, thresholdMinor)
         val previous = monday.minusWeeks(1)
+        // Keep the rest of the page mounted when a user switches weeks.
+        val weeklyResult = key(snapshot, asOf, selected) {
+            produceState<Result<WeeklyDigest>?>(null) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    runCatching { FinancialAdvisor.week(snapshot, asOf, selected) }
+                }
+            }.value
+        }
+        val weekName = when (selected) { monday -> "本週"; previous -> "上週"; else -> "該週" }
+        weeklyResult?.getOrNull()?.let {
+            WeeklyHighlights(it, weekName, forecast?.getOrNull().orEmpty(), selected == monday,
+                onForecast, onTransaction)
+        }
         val weekly: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("每週收支", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -54,9 +67,10 @@ internal fun FinanceReviewPanel(
                 FilterChip(selected == monday, { pinned = null }, { Text("本週") }, Modifier.testTag("review-this-week"))
             }
             key(selected) {
-                AdvisorCalculation(snapshot, asOf, selected, calculate = { FinancialAdvisor.week(snapshot, asOf, selected) }) {
-                    ReviewWeek(it, if (selected == monday) "本週" else if (selected == previous) "上週" else "該週",
-                        asOf, onTransaction)
+                when {
+                    weeklyResult == null -> LinearProgressIndicator()
+                    weeklyResult.isFailure -> Text("無法計算，請檢查帳本金額與日期。", color = Coral)
+                    else -> ReviewWeek(weeklyResult.getOrThrow(), weekName, asOf, onTransaction)
                 }
             }
         }
@@ -68,7 +82,41 @@ internal fun FinanceReviewPanel(
         AdvisorCalculation(snapshot, selected, asOf, calculate = {
             FinanceReview.investments(snapshot, selected, minOf(asOf, selected.plusDays(6)))
         }) { week ->
-            if (week != null) ReviewInvestments(week, selected, minOf(asOf, selected.plusDays(6)), onInvestment)
+            if (week != null) ReviewInvestments(week, selected, minOf(asOf, selected.plusDays(6)), onInvestment, onInvestmentEvent)
+        }
+    }
+}
+
+@Composable
+private fun WeeklyHighlights(
+    digest: WeeklyDigest, name: String, forecast: List<AccountForecastDay>, current: Boolean,
+    onForecast: () -> Unit, onTransaction: (Transaction) -> Unit
+) {
+    val risk = if (current) CashForecast.firstShortfall(forecast) ?: CashForecast.warning(forecast) else null
+    val week = digest.current
+    val hasSpending = week.transactions.any { it.type != TransactionType.INCOME }
+    val top = digest.topExpenses.firstOrNull()
+    if (risk == null && !hasSpending) return
+    ReviewBlock("review-highlights") {
+        Text("${name}重點", color = Accent, style = MaterialTheme.typography.labelLarge)
+        if (risk != null) {
+            TextButton(onForecast, Modifier.fillMaxWidth().testTag("highlight-funding"), contentPadding = PaddingValues(0.dp)) {
+                Text("${risk.date} · ${risk.status(false)}　查看預估", Modifier.weight(1f), color = risk.tint())
+            }
+        }
+        if (hasSpending) {
+            val label = if (digest.baselineAvailable)
+                "淨支出較前四週同期平均${changeText(digest.changeNumerator, digest.history.size)}"
+            else "淨支出 ${money(week.totals.expenseMinor)} · 同期紀錄不足"
+            ExpandableDetails(label, "highlight-sources") {
+                Text("${week.start} ～ ${week.end} · 僅列支出與退款", color = Muted)
+                AdvisorTransactions(week.transactions.filter { it.type != TransactionType.INCOME }, onTransaction, "highlight-tx")
+            }
+        }
+        if (top != null) {
+            val gross = week.totals.grossExpenseMinor
+            val concentrated = top.amountMinor > gross / 2 && gross > top.amountMinor
+            ReviewExpenseRow(top, if (concentrated) "單筆占原始支出過半" else "最大一筆", "highlight-largest", onTransaction)
         }
     }
 }
@@ -310,7 +358,7 @@ private fun ReviewMonth(snapshot: LedgerSnapshot, asOf: LocalDate, onTransaction
 }
 
 @Composable
-private fun ReviewInvestments(week: InvestmentWeek, start: LocalDate, end: LocalDate, onInvestment: (String) -> Unit) {
+private fun ReviewInvestments(week: InvestmentWeek, start: LocalDate, end: LocalDate, onInvestment: (String) -> Unit, onEvent: ((String) -> Unit)?) {
     ReviewBlock("review-investments") {
         Text("投資週報 · $start ～ $end", color = Accent, style = MaterialTheme.typography.labelLarge)
         Text("買進 ${week.buys} 筆 · 賣出 ${week.sells} 筆 · 實收股息 ${money(week.dividends)}",
@@ -322,7 +370,7 @@ private fun ReviewInvestments(week: InvestmentWeek, start: LocalDate, end: Local
                 val pending = event.awaitingTwdSettlement
                 val amount = if (pending) "台幣待確認" else money(Investments.settlementMinor(event))
                 val cash = if (event.cashDate != event.date) " · ${event.cashDate} 交割" else ""
-                TextButton({ onInvestment(event.symbol) }, Modifier.fillMaxWidth().testTag("review-investment-${event.id}")) {
+                TextButton({ onEvent?.invoke(event.id) ?: onInvestment(event.symbol) }, Modifier.fillMaxWidth().testTag("review-investment-${event.id}")) {
                     Text("${event.date} · ${event.symbol} ${investmentKindLabel(event.kind)} $amount$cash")
                 }
             }

@@ -107,6 +107,8 @@ class DailyEntryReviewTest {
             compose.onNodeWithContentDescription("付款帳戶").performScrollTo().performClick()
             compose.onNodeWithTag("account-option-test-bank").performClick()
             compose.onNodeWithTag("entry-title").performScrollTo().performTextReplacement("另填品名")
+            // Let the IME finish resizing this sheet before scrolling to the category row.
+            compose.waitForInputLayout(compose.onNodeWithTag("entry-title").performScrollTo())
             click("quick-category-test-food")
             compose.onNodeWithTag("entry-title").assertTextContains("另填品名")
             compose.onNodeWithTag("entry-title").performScrollTo().performTextReplacement(name)
@@ -440,15 +442,83 @@ class DailyEntryReviewTest {
         compose.onNodeWithTag("foreign-bill-manual").assertDoesNotExist()
     }
 
-    @Test fun matchingManualPaymentCanBeReviewedThenSkippedWithoutChangingBalance() {
-        recurringReview(skip = true)
+    @Test fun nearbyPaymentShowsDifferencesCanWaitAndCanBeUnlinkedWithoutChangingMoney() {
+        val due = date.minusDays(1).toString()
+        val rule = RecurringRule("rent", "合成租金", manual.type, 10_000L, "test-cash", "test-food",
+            due, RecurrenceFrequency.MONTHLY)
+        val fixture = base.copy(transactions = listOf(manual), planning = PlanningData(rules = listOf(rule)))
+        var current by mutableStateOf(fixture)
+        var receipt by mutableStateOf("")
+        compose.setContent {
+            PocketFinanceTheme {
+                CompositionLocalProvider(LocalAmountsHidden provides false) {
+                    RecurringPanel(current, false, null, {}, { _, _, _, _ -> }, { _, _ -> }, {}, true, { _, _ -> }, {},
+                        onLink = { item, match -> current = Planning.link(current, item, match, date) },
+                        onUnlink = { current = Planning.unlink(current, it) }, onReceipt = { receipt = it })
+                }
+            }
+        }
+        fun tap(tag: String) {
+            compose.onNodeWithTag("recurring-list").performScrollToNode(hasTestTag(tag))
+            compose.onNodeWithTag(tag).performScrollTo().performClick()
+        }
+        tap("link-rent-$due")
+        compose.onNodeWithTag("difference-manual", useUnmergedTree = true).assertTextEquals("晚 1 天 · 多 20 元")
+        compose.onNodeWithTag("match-manual").performClick()
+        compose.onNodeWithTag("link-later").performClick()
+        compose.runOnIdle { assertEquals(fixture, current) }
+        tap("link-rent-$due")
+        compose.onNodeWithTag("submit-link").assertIsNotEnabled()
+        compose.onNodeWithTag("match-manual").performClick()
+        compose.onNodeWithTag("submit-link").performClick()
+        compose.onNodeWithTag("submit-link").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals("已連結既有交易，餘額不變", receipt)
+            assertEquals(fixture.transactions, current.transactions)
+            assertTrue(Planning.pending(current, date).isEmpty())
+        }
+        tap("toggle-recurring-history")
+        tap("unlink-rent-$due")
+        compose.onNodeWithTag("submit-unlink").performClick()
+        compose.onNodeWithTag("submit-unlink").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(fixture, current) }
+    }
+
+    @Test fun aRefundedExactMatchDoesNotHideNearbyPayments() {
+        val rule = RecurringRule("rule", manual.title, manual.type, manual.amountMinor, "test-cash", "test-food",
+            date.toString(), RecurrenceFrequency.MONTHLY)
+        val original = base.copy(transactions = listOf(manual), planning = PlanningData(rules = listOf(rule)))
+        val refund = Refunds.draft(original, manual, date)
+        val smaller = manual.copy(id = "under", amountMinor = manual.amountMinor - 10)
+        val larger = manual.copy(id = "over", amountMinor = manual.amountMinor + 10)
+        val fixture = original.copy(transactions = listOf(manual, refund, smaller, larger))
+        compose.setContent {
+            PocketFinanceTheme {
+                CompositionLocalProvider(LocalAmountsHidden provides false) {
+                    RecurringPanel(fixture, false, null, {}, { _, _, _, _ -> error("must not book") },
+                        { _, _ -> }, {}, true, { _, _ -> }, {}, onLink = { _, _ -> })
+                }
+            }
+        }
+        compose.onNodeWithTag("recurring-list").performScrollToNode(hasTestTag("confirm-rule-$date"))
+        compose.onNodeWithTag("confirm-rule-$date").performClick()
+        compose.onNodeWithTag("submit-recurring").performClick()
+        compose.onNodeWithTag("recurring-duplicate-link").performClick()
+        compose.onNodeWithTag("match-${manual.id}").assertDoesNotExist()
+        compose.onNodeWithTag("difference-under", useUnmergedTree = true).assertTextEquals("同一天 · 少不到 1 元")
+        compose.onNodeWithTag("difference-over", useUnmergedTree = true).assertTextEquals("同一天 · 多不到 1 元")
+        compose.onNodeWithTag("submit-link").assertIsNotEnabled()
+    }
+
+    @Test fun matchingManualPaymentCanBeReviewedThenLinkedWithoutChangingBalance() {
+        recurringReview(link = true)
     }
 
     @Test fun matchingManualPaymentCanBeExplicitlyBookedAsSeparateExpense() {
-        recurringReview(skip = false)
+        recurringReview(link = false)
     }
 
-    private fun recurringReview(skip: Boolean) {
+    private fun recurringReview(link: Boolean) {
         val rule = RecurringRule("rule", manual.title, manual.type, 10_000L, "test-cash", "test-food",
             date.toString(), RecurrenceFrequency.MONTHLY)
         val fixture = base.copy(transactions = listOf(manual), planning = PlanningData(rules = listOf(rule)))
@@ -458,7 +528,8 @@ class DailyEntryReviewTest {
                 CompositionLocalProvider(LocalAmountsHidden provides true) {
                     RecurringPanel(current, false, null, {},
                         { id, due, amount, day -> current = Planning.confirm(current, id, due, amount, day, date) },
-                        { id, due -> current = Planning.skip(current, id, due, date) }, {}, true, { _, _ -> }, {})
+                        { id, due -> current = Planning.skip(current, id, due, date) }, {}, true, { _, _ -> }, {},
+                        onLink = { item, match -> current = Planning.link(current, item, match, date) })
                 }
             }
         }
@@ -470,11 +541,18 @@ class DailyEntryReviewTest {
         compose.onNodeWithTag("transaction-preview").assert(hasAnyDescendant(hasText("NT$ ••••")))
         compose.onNodeWithTag("preview-back").performClick()
         compose.runOnIdle { assertEquals(fixture, current) }
-        compose.onNodeWithTag(if (skip) "recurring-duplicate-skip" else "recurring-duplicate-continue").performClick()
+        compose.onNodeWithTag(if (link) "recurring-duplicate-link" else "recurring-duplicate-continue").performClick()
+        if (link) {
+            compose.onNodeWithTag("submit-link").assertIsNotEnabled()
+            compose.onNodeWithTag("match-${manual.id}").performScrollTo()
+                .assert(hasText("NT$ ••••")).performClick()
+            compose.onNodeWithTag("submit-link").performClick()
+        }
         compose.onNodeWithTag("submit-recurring").assertDoesNotExist()
         compose.runOnIdle {
-            if (skip) {
-                assertEquals(OccurrenceStatus.SKIPPED, current.planning.occurrences.single().status)
+            if (link) {
+                assertEquals(OccurrenceStatus.LINKED, current.planning.occurrences.single().status)
+                assertEquals(manual.id, current.planning.occurrences.single().transactionId)
                 assertEquals(fixture.transactions, current.transactions)
                 assertEquals(Ledger.balances(fixture), Ledger.balances(current))
             } else {

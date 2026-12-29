@@ -14,8 +14,10 @@ internal data class BackupContent(val ledger: String, val quotes: String) {
         digest("v3|$ledger|$quotes|$date|$threshold|$bank")
 
     companion object {
+        fun ledgerDigest(snapshot: LedgerSnapshot) =
+            digest(LedgerJson.format.encodeToString(snapshot.copy(exportedAt = "", closeHistory = CloseHistory())))
         fun of(snapshot: LedgerSnapshot) = BackupContent(
-            digest(LedgerJson.format.encodeToString(snapshot.copy(exportedAt = "", closeHistory = CloseHistory()))),
+            ledgerDigest(snapshot),
             digest(LedgerJson.format.encodeToString(snapshot.closeHistory))
         )
         private fun digest(text: String): String {

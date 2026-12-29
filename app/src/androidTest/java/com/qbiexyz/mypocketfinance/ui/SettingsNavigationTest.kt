@@ -75,7 +75,7 @@ class SettingsNavigationTest {
             transfer.value = null
             status.value = status.value.copy(excelTime = "2026-10-19 23:01", alerts = emptyList())
         }
-        compose.onNodeWithTag("settings-workbook-summary").assertTextEquals("2026-10-19 23:01")
+        compose.onNodeWithTag("settings-workbook-summary").assertTextEquals("上次驗證 2026-10-19 23:01")
         compose.onNodeWithTag("settings-backup-now").assertTextEquals("立即備份").assertIsEnabled()
         assertEquals(listOf("backup"), events)
     }
@@ -115,7 +115,7 @@ class SettingsNavigationTest {
         status.value = BackupHealth(normal, zipTime = "2026-10-20 12:00", excelTime = "2026-10-20 12:01")
         show()
         compose.onNodeWithTag("settings-backup-summary").assertTextEquals("2026-10-20 12:00")
-        compose.onNodeWithTag("settings-workbook-summary").assertTextEquals("2026-10-20 12:01")
+        compose.onNodeWithTag("settings-workbook-summary").assertTextEquals("上次驗證 2026-10-20 12:01")
         compose.onNodeWithTag("settings-backup-alerts").assertDoesNotExist()
         compose.onNodeWithTag("settings-backup-status").assertDoesNotExist()
         screenshot("backup-healthy")

@@ -1,6 +1,7 @@
 package com.qbiexyz.mypocketfinance.ui
 
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -78,6 +79,49 @@ class FavoritesAndMonthTest {
             assertEquals(meal.title, saved.single().title)
             assertEquals(meal.categoryId, saved.single().categoryId)
         }
+    }
+
+    @Test fun previewAndConfirmationUseTheActualAmountAndManualChoicesAfterRestoration() {
+        render()
+        compose.onNodeWithTag("entry-amount").performTextInput("85")
+        compose.waitForInputLayout(compose.onNodeWithTag("entry-summary-account")).performClick()
+        compose.onNodeWithTag("account-option-bank").performClick()
+        compose.onNodeWithTag("entry-summary-category").performClick()
+        compose.onNodeWithTag("picker-minor-drink").performClick()
+        compose.onNodeWithTag("entry-apply-favorite").performClick()
+        compose.onNodeWithTag("favorite-search").performTextReplacement("餐點")
+        compose.onNodeWithTag("favorite-search").performImeAction()
+        compose.onNodeWithTag("favorite-option-transfer").assertDoesNotExist()
+        val summary = "支出 · 沿用 85 元 · 保留 飲食 · 飲料 · 保留 玉山銀行"
+        compose.waitForInputLayout(compose.onNodeWithTag("favorite-option-meal"))
+            .assertTextContains(summary).performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("favorite-preview").assertTextEquals(summary)
+        compose.onNodeWithTag("confirm-apply-favorite").performClick()
+        compose.onNodeWithTag("entry-summary-account").assertTextContains("玉山銀行")
+        compose.onNodeWithTag("entry-summary-category").assertTextContains("飲料")
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        compose.onNodeWithTag("save-transaction").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            val tx = saved.single()
+            assertEquals(meal.title, tx.title)
+            assertEquals("bank", tx.fromAccountId)
+            assertEquals("drink", tx.categoryId)
+            assertEquals(8_500L, tx.amountMinor)
+        }
+    }
+
+    @Test fun privacyHidesBothEnteredAndPresetAmountsInThePicker() {
+        render(hidden = true)
+        compose.onNodeWithTag("entry-apply-favorite").performClick()
+        compose.onNodeWithTag("favorite-option-meal").assertTextContains("支出 · •••• 元 · 飲食 · 餐點 · 現金")
+        compose.onNodeWithTag("cancel-favorite-picker").performClick()
+        compose.onNodeWithTag("entry-amount").performTextInput("85")
+        compose.onNodeWithTag("entry-apply-favorite").performClick()
+        compose.onNodeWithTag("favorite-option-meal").assertTextContains("支出 · 沿用 •••• 元 · 飲食 · 餐點 · 現金")
+            .performClick()
+        compose.onNodeWithTag("entry-amount").assertTextContains("85")
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
     }
 
     @Test fun historyTemplateGetsAFreshIdAndKeepsTheAmountOnlyWhenRequested() {
@@ -227,12 +271,14 @@ class FavoritesAndMonthTest {
         compose.onNodeWithTag("favorite-option-$id").performClick()
     }
 
-    private fun render(favorite: Favorite? = null, seed: Transaction? = null) {
+    private fun render(favorite: Favorite? = null, seed: Transaction? = null, hidden: Boolean = false) {
         restoration.setContent {
             PocketFinanceTheme {
-                Surface {
-                    TransactionEditor(fixture, null, favorite, false, false, false, null, {},
-                        { tx, _ -> saved += tx }, {}, {}, seed = seed)
+                CompositionLocalProvider(LocalAmountsHidden provides hidden) {
+                    Surface {
+                        TransactionEditor(fixture, null, favorite, false, false, false, null, {},
+                            { tx, _ -> saved += tx }, {}, {}, seed = seed)
+                    }
                 }
             }
         }

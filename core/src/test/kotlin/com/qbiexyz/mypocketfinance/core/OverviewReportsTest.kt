@@ -20,6 +20,21 @@ class OverviewReportsTest {
         )
     )
 
+    @Test fun refundPortionsStayWithTheRightCategoryAndPostingMonth() {
+        val refund = Transaction("return", "2026-02-01", TransactionType.REFUND, "部分退款", 7_000,
+            toAccountId = "card", refundedTransactionId = "split", splits = listOf(TransactionSplit("a", "meal", 5_000), TransactionSplit("b", "ride", 2_000)))
+        val data = snapshot.copy(transactions = snapshot.transactions + refund + refund.copy(id = "later", date = "2026-03-01"))
+        assertEquals(mapOf("meal" to 5_000L, "ride" to 2_000L), OverviewReports.refundsByCategory(data, period))
+        assertTrue(OverviewReports.refundsByCategory(data, MonthRange(january)).isEmpty())
+    }
+
+    @Test fun switchingPeriodsReusesTheLedgerAndExcludesFuturePostings() {
+        val index = OverviewIndex(snapshot, january.atEndOfMonth())
+        assertEquals(30_000L, index.summary(period).expenseMinor)
+        assertEquals(0L, index.summary(MonthRange(january.plusMonths(1))).expenseMinor)
+        assertEquals(OverviewReports.summary(snapshot, period), index.summary(period, includeFuture = true))
+    }
+
     @Test fun inclusiveWholeMonthsKeepSplitPortionsAndExcludeTransfersRepaymentsAndTrash() {
         val withTrash = snapshot.copy(trash = listOf(DeletedTransaction(snapshot.transactions.last().copy(id = "trash", date = "2026-02-01"), "2026-03-02T00:00:00Z")))
         val summary = OverviewReports.summary(withTrash, period)

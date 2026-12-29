@@ -126,6 +126,23 @@ class CloudRestoreTest {
         assertEquals(folder, manager.health().directory)
     }
 
+    @Test fun missingWorkbookDoesNotInvalidateZipOrTriggerRepeatedBackgroundUploads() = runBlocking {
+        val path = manager.backupNow()
+        val selected = manager.listBackupDetails().single()
+        drive.delete(drive.files.keys.single { it.name == CloudArchiveStore.WORKBOOK })
+        manager.enableDaily()
+        repeat(2) {
+            clock.now = clock.now.plus(1, ChronoUnit.DAYS)
+            assertEquals(path, manager.backupIfDue())
+            assertTrue(manager.health().excelError.orEmpty().contains("找不到"))
+            assertEquals(2, drive.written.size)
+        }
+        assertEquals(fixture.transactions, manager.download(path, selected).transactions)
+        manager.backupNow()
+        assertNull(manager.health().excelError)
+        assertEquals(4, drive.written.size)
+    }
+
     @Test fun sameDayAndSkippedDayUseLatestTwoDistinctDaysAndOneReport() = runBlocking {
         val first = manager.backupNow()
         assertEquals(first, manager.backupNow())
@@ -144,6 +161,21 @@ class CloudRestoreTest {
         manager.backupNow()
         assertFalse(manager.listBackupDetails().any { it.name == first })
         assertEquals(3, drive.files.size)
+    }
+
+    @Test fun quoteRolloverChecksForDeletedWorkbookDuringPruning() = runBlocking {
+        val first = manager.backupNow()
+        manager.enableDaily()
+        drive.delete(drive.files.keys.single { it.name == CloudArchiveStore.WORKBOOK })
+        val history = CloseHistory("2026-12-21",
+            prices = listOf(OfficialClose("0050", "2026-12-21", 8200L, CloseMarket.TWSE)),
+            coverage = listOf(CloseCoverage("0050", "2026-12-21", "2026-12-21")))
+        repository.replace(repository.snapshot().copy(closeHistory = history), requireEmpty = false)
+        clock.now = clock.now.plus(7, ChronoUnit.DAYS)
+        val second = checkNotNull(manager.backupIfDue())
+        assertNotEquals(first, second)
+        assertTrue(manager.health().excelError.orEmpty().contains("找不到"))
+        assertEquals(listOf(first, CloudArchiveStore.WORKBOOK, second), drive.written)
     }
 
     @Test fun quoteOnlyChangeDefersZipForOneWeekAndNeverRefreshesReport() = runBlocking {

@@ -57,7 +57,8 @@ internal data class ExpenseForm(
     val amount: String, val title: String, val date: String, val from: String?, val category: String?,
     val note: String, val expandedNote: Boolean, val split: Boolean, val parts: List<SplitDraft>,
     val favorite: Boolean, val requireAccount: Boolean, val categoryFromName: Boolean,
-    val foreign: ForeignCardCharge?, val requestRate: Boolean, val accountChosen: Boolean, val amountEntered: Boolean
+    val foreign: ForeignCardCharge?, val requestRate: Boolean, val accountChosen: Boolean, val amountEntered: Boolean,
+    val categoryChosen: Boolean = false, val destinationChosen: Boolean = false
 ) : java.io.Serializable
 
 /** Only the current form can be saved. Alternate types live for the lifetime of this editor. */

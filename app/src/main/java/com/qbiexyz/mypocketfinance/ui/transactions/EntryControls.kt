@@ -15,14 +15,77 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.qbiexyz.mypocketfinance.core.Account
 import com.qbiexyz.mypocketfinance.core.Category
 import com.qbiexyz.mypocketfinance.core.TransactionType
+
+/** Run in the dialog window. A widget can open it before Room, the window or the IME is ready. */
+@Composable
+internal fun EntryAmountKeyboard(focus: FocusRequester, handled: () -> Boolean, markHandled: () -> Unit) {
+    if (handled()) return
+    val keyboard = LocalSoftwareKeyboardController.current
+    val window = LocalWindowInfo.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    LaunchedEffect(window.isWindowFocused, lifecycleState) {
+        if (!window.isWindowFocused || !lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) return@LaunchedEffect
+        withFrameNanos { }
+        if (handled() || !window.isWindowFocused) return@LaunchedEffect
+        focus.requestFocus()
+        withFrameNanos { }
+        if (handled() || !window.isWindowFocused) return@LaunchedEffect
+        keyboard?.show()
+        markHandled()
+    }
+}
+
+@Composable
+internal fun EntryToolbar(
+    enabled: Boolean, split: Boolean, saveTemplate: Boolean, onTemplate: () -> Unit,
+    onAi: (() -> Unit)?, onForeign: (() -> Unit)?, onToggleTemplate: () -> Unit
+) {
+    val dismissInput = inputDismissAction()
+    var moreOpen by remember { mutableStateOf(false) }
+    IconButton(onClick = { dismissInput(); onTemplate() }, enabled = enabled,
+        modifier = Modifier.testTag("entry-apply-favorite")) {
+        Icon(Icons.Default.Bookmarks, "套用常用範本")
+    }
+    if (onAi != null) IconButton(onClick = { dismissInput(); onAi() }, enabled = enabled,
+        modifier = Modifier.testTag("entry-ai")) { Icon(Icons.Default.AutoAwesome, "一句話記帳") }
+    Box {
+        IconButton(onClick = { dismissInput(); moreOpen = true }, enabled = enabled,
+            modifier = Modifier.testTag("entry-more")) {
+            Icon(if (saveTemplate) Icons.Default.BookmarkAdded else Icons.Default.MoreVert, "更多")
+        }
+        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+            if (onForeign != null) DropdownMenuItem(text = { Text("外幣刷卡") }, enabled = enabled,
+                onClick = { moreOpen = false; onForeign() })
+            DropdownMenuItem(text = { Text("同時存為常用項目") }, enabled = enabled && !split,
+                trailingIcon = { if (saveTemplate) Icon(Icons.Default.Check, "已勾選") },
+                onClick = { onToggleTemplate(); moreOpen = false }, modifier = Modifier.testTag("entry-save-favorite"))
+        }
+    }
+}
+
+/** Confirm shortcut application in the existing label slot without moving the footer. */
+@Composable
+internal fun EntryTitleLabel(notice: String?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("項目名稱", maxLines = 1)
+        if (notice != null) Text(notice, color = Mint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("entry-shortcut-notice").semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
 
 @Composable
 internal fun EntryTypeSelector(

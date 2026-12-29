@@ -40,7 +40,8 @@ internal fun LedgerImportConfirmation(
                     Text(it, color = Caution, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.testTag("restore-comparison"))
                     HorizontalDivider()
-                }
+                    Text("還原會帶入常用名稱。付款與交割帳戶偏好、名稱對應規則沿用這支手機的設定，還原後可點「檢查偏好」。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
                 Text(if (LocalAmountsHidden.current) preview.maskedSummary else preview.summary)
                 message?.let { Text(it, color = Coral) }
                 if (preview.isRestore) Text("確認後，這份備份將取代目前的全部帳本、規劃與對帳資料。App 會先保留目前帳本的安全副本。", color = Coral)

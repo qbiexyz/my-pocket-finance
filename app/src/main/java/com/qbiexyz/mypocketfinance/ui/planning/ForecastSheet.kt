@@ -175,6 +175,9 @@ internal fun ForecastSheet(
                             color = Muted, style = MaterialTheme.typography.bodyMedium)
                         else if (day.debitAlreadyPosted)
                             Text("今日已入帳的扣款已反映在餘額。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        if (!hidden && day.items.count { it.isSettlement } > 1) {
+                            day.settlementLabel()?.let { Text(it, fontWeight = FontWeight.Medium) }
+                        }
                         day.items.groupBy { it.kind to it.label }.forEach { (_, items) ->
                             val sum = if (items.any { it.amountMinor == null }) null else items.fold(java.math.BigInteger.ZERO) { acc, it -> acc + requireNotNull(it.amountMinor).toBigInteger() }
                             AdaptivePair(first = { slot ->
@@ -258,7 +261,7 @@ private fun ForecastMinimum(
     name: String, days: List<AccountForecastDay>, hidden: Boolean, onRecurring: (() -> Unit)?,
     onRuleOccurrence: ((String, String) -> Unit)?
 ) {
-    val low = days.minBy { it.conservativeMinor }
+    val low = CashForecast.minimum(days)
     val exposure = days.maxBy { it.possibleGapMinor }
     // A small opening balance before a credit alone does not require a top-up.
     val safetyGap = days.asSequence()

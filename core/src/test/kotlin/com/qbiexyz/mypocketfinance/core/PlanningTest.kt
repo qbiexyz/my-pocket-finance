@@ -277,7 +277,7 @@ class PlanningTest {
         listOf(1, 2).forEach { version ->
             val legacy = base.copy(schemaVersion = version, transactions = listOf(expense("old", 1)))
             val upgraded = legacy.currentFormat()
-            assertEquals(10, upgraded.schemaVersion)
+            assertEquals(CURRENT_LEDGER_VERSION, upgraded.schemaVersion)
             assertEquals(legacy.accounts, upgraded.accounts)
             assertEquals(legacy.transactions, upgraded.transactions)
             assertEquals(PlanningData(), upgraded.planning)

@@ -199,22 +199,29 @@ private fun PendingSettlementLine(day: PendingSettlement, today: java.time.Local
 
 @Composable
 private fun AccountFundingSummary(days: List<AccountForecastDay>, onForecast: (() -> Unit)?) {
-    val day = CashForecast.warning(days) ?: days.filter { it.items.any { item -> item.isSettlement } }
-        .minByOrNull { it.date } ?: return
+    if (days.none { it.showInDetails }) return
+    val low = CashForecast.minimum(days)
+    val warning = CashForecast.warning(days)
     val first = CashForecast.firstShortfall(days)
     val hidden = LocalAmountsHidden.current
     val action = if (onForecast == null) Modifier else Modifier.clickable(onClickLabel = "查看預計收付", onClick = onForecast)
-    Row(Modifier.fillMaxWidth().then(action).testTag("account-funding-${day.accountId}")
+    Row(Modifier.fillMaxWidth().then(action).testTag("account-funding-${low.accountId}")
         .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("7 天保守預估 · ${day.date.monthValue}/${day.date.dayOfMonth}", color = Muted, style = MaterialTheme.typography.labelSmall)
-            Text(day.status(hidden), color = day.tint(), style = MaterialTheme.typography.titleSmall)
-            if (first != null && first.date < day.date)
+            val date = "${low.date.monthValue}/${low.date.dayOfMonth}"
+            val amount = if (hidden) "••••" else money(low.conservativeMinor)
+            Text("未來 7 天 · $date 最低保守餘額", color = Muted, style = MaterialTheme.typography.labelSmall)
+            Text("NT$ $amount", color = if (low.conservativeMinor.signum() < 0) Coral else Paper, style = MaterialTheme.typography.titleSmall)
+            if (warning != null) {
+                val prefix = if (warning.date == low.date) "" else "${warning.date.monthValue}/${warning.date.dayOfMonth} · "
+                Text(prefix + warning.status(hidden), color = warning.tint(), style = MaterialTheme.typography.bodySmall)
+            }
+            if (first != null && first.date < low.date)
                 Text("最早不足 · ${first.date.monthValue}/${first.date.dayOfMonth}", color = Coral, style = MaterialTheme.typography.bodySmall)
-            if (!day.unknown && days.any { it.unknown })
-                Text("另有交割款待確認", color = Caution, style = MaterialTheme.typography.bodySmall)
-            if (!hidden && !day.unknown && day.conservativeMinor.signum() >= 0)
-                Text("已知款項扣後剩 NT$ ${money(day.conservativeMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
+            if (days.any { it.unknown })
+                Text("最低餘額僅含已知款項，仍有交割待確認", color = Caution, style = MaterialTheme.typography.bodySmall)
+            if (low.overdue.count > 0)
+                Text("尚未扣除逾期固定支出 ${low.overdue.count} 筆", color = Caution, style = MaterialTheme.typography.bodySmall)
         }
         if (onForecast != null) Icon(Icons.Default.ChevronRight, null, tint = Muted)
     }

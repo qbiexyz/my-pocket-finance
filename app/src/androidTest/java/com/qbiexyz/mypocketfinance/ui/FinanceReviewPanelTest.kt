@@ -74,7 +74,7 @@ class FinanceReviewPanelTest {
             PocketFinanceTheme { Surface { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                 CompositionLocalProvider(LocalAmountsHidden provides hidden) {
                     FinanceReviewPanel(snapshot, today, "2026-12-21", 500_000,
-                        { selected = it.id }, { selected = it }, { selected = "forecast" }, {})
+                        { selected = it.id }, { selected = it }, { selected = "forecast" }, {}, onInvestmentEvent = { selected = it })
                 }
             } } }
         }
@@ -92,11 +92,16 @@ class FinanceReviewPanelTest {
         waitForTag("review-investment-details")
         compose.onNodeWithTag("review-investment-details").performScrollTo().performClick()
         compose.onNodeWithTag("review-investment-trade").performScrollTo().performClick()
-        assertEquals("0050", selected)
+        assertEquals("trade", selected)
         compose.onNodeWithTag("review-forecast").performScrollTo().performClick()
         assertEquals("forecast", selected)
         compose.onNodeWithTag("review-this-week").performScrollTo().performClick()
         waitForTag("review-top-mon")
+        compose.onNodeWithTag("highlight-largest").performScrollTo().performClick()
+        assertEquals("mon", selected)
+        compose.onNodeWithTag("highlight-sources").performScrollTo().performClick()
+        compose.onNodeWithTag("highlight-tx-mon").performScrollTo().assertExists()
+        compose.onNodeWithTag("highlight-tx-sun").assertDoesNotExist()
         compose.onNodeWithTag("advisor-weekly-result").assertTextContains("本週淨支出 121")
         compose.onNodeWithTag("review-top-mon").performScrollTo().performClick()
         assertEquals("mon", selected)

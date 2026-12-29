@@ -167,6 +167,20 @@ class OverviewUxTest {
         screenshot("overview-empty")
     }
 
+    @Test fun refundSummaryTracksTheSelectedPortionAndPrivacy() {
+        val returned = Refunds.draft(fixture, fixture.transactions.first { it.id == "drink" }, current.atDay(1))
+        show(fixture.copy(transactions = fixture.transactions + returned))
+        item("expense-net").assert(hasText("退款 50 · 淨支出 200", substring = true))
+        item("expense-slice-飲食").performClick()
+        item("expense-net").assert(hasText("退款 50 · 淨支出 150", substring = true))
+        item("expense-slice-meal").performClick()
+        item("expense-net").assert(hasText("退款 0 · 淨支出 120", substring = true))
+        item("expense-slice-drink").performClick()
+        item("expense-net").assert(hasText("退款 50 · 淨支出 30", substring = true))
+        item("overview-privacy").performClick()
+        item("expense-net").assert(hasText("退款 •••• · 淨支出 ••••", substring = true))
+    }
+
     @Test fun otherPreservesTheTotalAndExpandsCompleteCategories() {
         val categories = (1..8).map { Category("category-$it", "分類$it", "細項$it") }
         val source = fixture.copy(categories = categories, transactions = categories.mapIndexed { index, category ->

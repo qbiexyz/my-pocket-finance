@@ -52,10 +52,18 @@ import java.time.Instant
     val accountId: String, val categoryId: String? = null, val startDate: String,
     val frequency: RecurrenceFrequency, val active: Boolean = true
 )
-@Serializable enum class OccurrenceStatus { CONFIRMED, SKIPPED }
+@Serializable enum class OccurrenceStatus { CONFIRMED, SKIPPED, LINKED }
+/** The fields the user verified, independent of later changes to the rule or transaction. */
+@Serializable data class RecurringLink(
+    val date: String, val accountId: String, val type: TransactionType, val amountMinor: Long
+)
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable data class RecurringOccurrence(
     val id: String, val ruleId: String, val dueDate: String,
-    val status: OccurrenceStatus, val transactionId: String? = null
+    val status: OccurrenceStatus, val transactionId: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val link: RecurringLink? = null,
+    // The old "already recorded, skip" action must not be relabelled as a waived payment.
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val exemptType: TransactionType? = null
 )
 @Serializable data class MonthlyBudget(val id: String, val month: String, val major: String? = null, val limitMinor: Long)
 @Serializable data class SavingsGoal(
@@ -71,7 +79,10 @@ import java.time.Instant
 data class DueOccurrence(val rule: RecurringRule, val dueDate: String)
 data class BudgetProgress(val spentMinor: Long, val plannedMinor: Long, val remainingMinor: Long)
 
-const val CURRENT_LEDGER_VERSION = 10
+const val CURRENT_LEDGER_VERSION = 11
+
+internal fun LedgerSnapshot.usesVersionEleven(): Boolean =
+    planning.occurrences.any { it.status == OccurrenceStatus.LINKED || it.link != null || it.exemptType != null }
 
 internal fun LedgerSnapshot.usesVersionTen(): Boolean =
     planning.cardSetup != null || planning.cardBills.isNotEmpty() ||
@@ -83,6 +94,7 @@ internal fun LedgerSnapshot.usesVersionTen(): Boolean =
 /** Format upgrades add metadata only; existing financial rows are never rewritten. */
 fun LedgerSnapshot.currentFormat(): LedgerSnapshot {
     require(schemaVersion in 1..CURRENT_LEDGER_VERSION) { "不支援的帳本格式版本：$schemaVersion" }
+    require(schemaVersion >= 11 || !usesVersionEleven()) { "舊版帳本不可包含固定收支連結" }
     require(schemaVersion >= 10 || !usesVersionTen()) { "舊版帳本不可包含新版信用卡與美股資料" }
     require(schemaVersion >= 9 || investments.none { it.us != null } && planning.reconciliations.none { it.movements != null }) { "舊版帳本不可包含美股或對帳明細基準" }
     require(schemaVersion >= 8 || investments.none { it.autoSettlement }) { "舊版帳本不可指定自動交割日" }

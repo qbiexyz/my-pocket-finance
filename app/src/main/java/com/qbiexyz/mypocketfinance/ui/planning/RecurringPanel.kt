@@ -29,11 +29,17 @@ internal fun RecurringPanel(
     snapshot: LedgerSnapshot, busy: Boolean, feedback: String?, onSave: (RecurringRule) -> Unit,
     onConfirm: (String, String, Long, String) -> Unit, onSkip: (String, String) -> Unit,
     onRequestNotifications: () -> Unit, notificationsEnabled: Boolean, onUndoSkip: (String, String) -> Unit,
-    onTransaction: (Transaction) -> Unit, focusRuleId: String? = null, focusDueDate: String? = null
+    onTransaction: (Transaction) -> Unit, focusRuleId: String? = null, focusDueDate: String? = null,
+    onLink: (DueOccurrence, RecurringMatch) -> Unit = { _, _ -> },
+    onUnlink: (RecurringOccurrence) -> Unit = {},
+    onReceipt: (String) -> Unit = {}
 ) {
     val format = moneyFormatter()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var confirming by remember { mutableStateOf<DueOccurrence?>(null) }
+    var linking by remember { mutableStateOf<DueOccurrence?>(null) }
+    var matchingIds by remember { mutableStateOf<Set<String>?>(null) }
+    var linkedId by remember { mutableStateOf<String?>(null) }
     var skipping by remember { mutableStateOf<DueOccurrence?>(null) }
     var skipSubmitted by remember { mutableStateOf(false) }
     var undoing by remember { mutableStateOf<RecurringOccurrence?>(null) }
@@ -42,18 +48,25 @@ internal fun RecurringPanel(
     var historyLimit by rememberSaveable { mutableIntStateOf(20) }
     var rulesExpanded by rememberSaveable { mutableStateOf(false) }
     var historyExpanded by rememberSaveable { mutableStateOf(false) }
-    val history = snapshot.planning.occurrences.filter { !skippedOnly || it.status == OccurrenceStatus.SKIPPED }.sortedByDescending { it.dueDate }
+    val history = remember(snapshot.planning.occurrences, skippedOnly, historyExpanded) {
+        if (!historyExpanded) emptyList() else snapshot.planning.occurrences
+            .filter { !skippedOnly || it.status == OccurrenceStatus.SKIPPED }
+            .sortedByDescending { it.dueDate }
+    }
     val currentDate = rememberLedgerToday()
+    val payments = remember(snapshot, currentDate) { RecurringPayments(snapshot, currentDate) }
+    val rules = remember(snapshot.planning.rules) { snapshot.planning.rules.associateBy { it.id } }
+    val accounts = remember(snapshot.accounts) { snapshot.accounts.associate { it.id to it.name } }
     val currentMonth = YearMonth.from(currentDate)
-    val fixed = remember(snapshot, currentDate) {
-        val projection = PlanningProjection(snapshot)
+    val projection = remember(snapshot) { PlanningProjection(snapshot) }
+    val fixed = remember(projection, currentDate) {
         projection.fixedExpenses(currentMonth, currentDate) to projection.fixedExpenses(currentMonth.plusMonths(1), currentDate)
     }
     // Include next week's occurrences even if an earlier installment of the same rule is overdue.
     // Only the first partition exposes post/skip controls.
     val schedule = remember(snapshot, currentDate) {
         runCatching {
-            Planning.pending(snapshot, currentDate.plusDays(7)).partition { it.dueDate <= currentDate.toString() }
+            projection.due(currentDate.plusDays(7)).partition { it.dueDate <= currentDate.toString() }
         }
     }
     val selected = remember(schedule, snapshot, currentDate, focusRuleId, focusDueDate) {
@@ -64,7 +77,7 @@ internal fun RecurringPanel(
         (due + upcoming).firstOrNull { it.rule.id == focusRuleId && it.dueDate == focusDueDate }
             // A long overdue list may have pushed the selected date past the display limit.
             ?: if (due.size + upcoming.size == 200) runCatching {
-                Planning.pending(snapshot, date, from = date, limit = snapshot.planning.rules.size)
+                projection.due(date, from = date, limit = snapshot.planning.rules.size)
                     .firstOrNull { it.rule.id == focusRuleId }
             }.getOrNull() else null
     }
@@ -73,11 +86,26 @@ internal fun RecurringPanel(
         else (listOf(selected) + (pending - selected)).take(200)
     }
     val upcoming = schedule.getOrNull()?.second.orEmpty().filterNot { it == selected }
-    val nextDates = remember(snapshot) { runCatching { Planning.nextOccurrences(snapshot) } }
+    val nextDates = remember(snapshot, rulesExpanded) {
+        runCatching { if (rulesExpanded) projection.nextOccurrences() else emptyMap() }
+    }
+    LaunchedEffect(snapshot.planning.occurrences, linking, linkedId) {
+        val item = linking ?: return@LaunchedEffect
+        if (linkedId != null && snapshot.planning.occurrences.any {
+                it.ruleId == item.rule.id && it.dueDate == item.dueDate &&
+                    it.status == OccurrenceStatus.LINKED && it.transactionId == linkedId
+            }) {
+            confirming = null
+            linking = null
+            linkedId = null
+            onReceipt("已連結既有交易，餘額不變")
+        }
+    }
     LaunchedEffect(snapshot.planning.occurrences, skipping, skipSubmitted) {
         skipping?.let { item ->
             if (skipSubmitted && snapshot.planning.occurrences.any { it.ruleId == item.rule.id && it.dueDate == item.dueDate && it.status == OccurrenceStatus.SKIPPED }) {
                 skipping = null; skipSubmitted = false
+                onReceipt("已標記${item.rule.exemptLabel()}，可從處理紀錄撤回")
             }
         }
     }
@@ -85,6 +113,8 @@ internal fun RecurringPanel(
         undoing?.let { occurrence ->
             if (undoSubmitted && snapshot.planning.occurrences.none { it.ruleId == occurrence.ruleId && it.dueDate == occurrence.dueDate }) {
                 undoing = null; undoSubmitted = false
+                val action = if (occurrence.status == OccurrenceStatus.LINKED) "已解除連結" else "已撤回"
+                onReceipt("$action，${if (rules[occurrence.ruleId]?.active == true) "本期回到待確認" else "規則仍暫停"}")
             }
         }
     }
@@ -93,7 +123,7 @@ internal fun RecurringPanel(
             PlanningCard(compact = true) {
                 ForecastSelection("資金預估所選期次 · 尚未到期", "recurring-focus-${selected.rule.id}-${selected.dueDate}")
                 UpcomingRows(listOf(selected), currentDate)
-                Text(snapshot.accounts.find { it.id == selected.rule.accountId }?.name.orEmpty(),
+                Text(accounts[selected.rule.accountId].orEmpty(),
                     color = Muted, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -101,7 +131,9 @@ internal fun RecurringPanel(
         due.fold(onSuccess = { pending ->
             if (pending.isEmpty()) item { Text("目前沒有到期項目。", color = Muted) }
             items(pending, key = { "due-${it.rule.id}-${it.dueDate}" }) { item ->
-                PlanningCard("due-${item.rule.id}-${item.dueDate}") {
+                val nearby = remember(payments, item) { payments.candidates(item) }
+                val sameTitle = nearby.any { it.transaction.title.trim() == item.rule.title.trim() }
+                PlanningCard("due-${item.rule.id}-${item.dueDate}", modifier = Modifier.animateItem(fadeOutSpec = null)) {
                     if (item == selected) ForecastSelection("資金預估所選期次", "recurring-focus-${item.rule.id}-${item.dueDate}")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(item.rule.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
@@ -109,10 +141,19 @@ internal fun RecurringPanel(
                         Text(if (late) "逾期" else "今天到期", color = if (late) Caution else Accent, style = MaterialTheme.typography.labelLarge)
                     }
                     Text("${item.dueDate} · ${typeLabel(item.rule.type)} NT$ ${format(item.rule.amountMinor)}", color = if (item.rule.type == TransactionType.EXPENSE) Coral else Mint)
-                    Text(snapshot.accounts.find { it.id == item.rule.accountId }?.name.orEmpty(), color = Muted, style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { confirming = item }, enabled = !busy, modifier = Modifier.testTag("confirm-${item.rule.id}-${item.dueDate}")) { Text("確認入帳") }
-                        TextButton(onClick = { skipping = item; skipSubmitted = false }, enabled = !busy, modifier = Modifier.testTag("skip-${item.rule.id}-${item.dueDate}")) { Text("略過這次") }
+                    Text(accounts[item.rule.accountId].orEmpty(), color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (sameTitle) {
+                        Text("附近有同名交易，請先核對是否已記帳。", style = MaterialTheme.typography.bodySmall, color = Caution)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (nearby.isNotEmpty()) {
+                            Button(onClick = { matchingIds = null; linking = item }, enabled = !busy,
+                                modifier = Modifier.testTag("link-${item.rule.id}-${item.dueDate}")) { Text("核對既有交易 · ${nearby.size}") }
+                        }
+                        val add = Modifier.testTag("confirm-${item.rule.id}-${item.dueDate}")
+                        if (nearby.isEmpty()) Button(onClick = { confirming = item }, enabled = !busy, modifier = add) { Text("新增入帳") }
+                        else OutlinedButton(onClick = { confirming = item }, enabled = !busy, modifier = add) { Text("新增入帳") }
+                        TextButton(onClick = { skipping = item; skipSubmitted = false }, enabled = !busy, modifier = Modifier.testTag("skip-${item.rule.id}-${item.dueDate}")) { Text(item.rule.exemptLabel()) }
                     }
                 }
             }
@@ -134,6 +175,7 @@ internal fun RecurringPanel(
             PlanningCard("monthly-fixed-expenses", compact = true) {
                 Text("本月固定支出 NT$ ${show(current.totalMinor)}", fontWeight = FontWeight.SemiBold)
                 Text("已支付 ${show(current.paidMinor)} · 尚待支付 ${show(current.pendingMinor)}")
+                Text("按到期月份統計，已支付含連結交易並扣除退款。", color = Muted, style = MaterialTheme.typography.bodySmall)
                 if (current.possibleManualMinor.signum() > 0)
                     Text("另有相符交易 ${show(current.possibleManualMinor)}，待核對", color = Caution, style = MaterialTheme.typography.bodySmall)
                 Text("下月預計固定支出 ${show(next.totalMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -142,7 +184,7 @@ internal fun RecurringPanel(
         item {
             PlanningCard {
                 Text(if (notificationsEnabled) "提醒通知已開啟" else "提醒通知未開啟", fontWeight = FontWeight.SemiBold)
-                Text("到期後由你確認才會入帳。Android 省電模式可能延後通知；逾期項目會持續保留在這裡。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("已記帳可直接連結，暫不處理則保留在待確認。省電模式可能延後通知。", color = Muted, style = MaterialTheme.typography.bodySmall)
                 if (!notificationsEnabled) OutlinedButton(onClick = onRequestNotifications, enabled = !busy, modifier = Modifier.testTag("enable-planning-notifications")) { Text("開啟提醒通知") }
             }
         }
@@ -175,23 +217,13 @@ internal fun RecurringPanel(
         }
         if (historyExpanded) {
             item {
-                Text("略過的期次可撤回為待確認；撤回不會入帳。已確認的期次刪除交易後仍維持已處理。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                FilterChip(skippedOnly, { skippedOnly = !skippedOnly; historyLimit = 20 }, label = { Text("只看已略過") }, modifier = Modifier.testTag("history-skipped-only"))
+                Text("解除連結或撤回免付都會重新開放本期，不會改動交易。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                FilterChip(skippedOnly, { skippedOnly = !skippedOnly; historyLimit = 20 }, label = { Text("只看免付、免收及舊版略過") }, modifier = Modifier.testTag("history-skipped-only"))
                 Text("顯示 ${minOf(historyLimit, history.size)} / ${history.size} 筆", color = Muted, style = MaterialTheme.typography.labelSmall)
             }
             items(history.take(historyLimit), key = { "history-${it.id}" }) { occurrence ->
-                PlanningCard("occurrence-${occurrence.id}") {
-                    Text(snapshot.planning.rules.find { it.id == occurrence.ruleId }?.title ?: "固定收支", fontWeight = FontWeight.Medium)
-                    Text("${occurrence.dueDate} · ${if (occurrence.status == OccurrenceStatus.CONFIRMED) "已確認入帳" else "已略過"}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    if (occurrence.status == OccurrenceStatus.CONFIRMED && snapshot.transactions.none { it.id == occurrence.transactionId }) Text("對應交易已刪除，這次仍維持已處理。", color = Coral, style = MaterialTheme.typography.bodySmall)
-                    if (occurrence.status == OccurrenceStatus.CONFIRMED) snapshot.transactions.find { it.id == occurrence.transactionId }?.let { transaction ->
-                        TextButton(onClick = { onTransaction(transaction) }, enabled = !busy, modifier = Modifier.testTag("occurrence-transaction-${occurrence.id}")) { Text("查看交易") }
-                    }
-                    if (occurrence.status == OccurrenceStatus.SKIPPED) {
-                        if (snapshot.planning.rules.find { it.id == occurrence.ruleId }?.active == false) Text("規則已暫停；撤回後仍保持暫停，恢復規則才會顯示待確認。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { undoing = occurrence; undoSubmitted = false }, enabled = !busy, modifier = Modifier.testTag("undo-skip-${occurrence.ruleId}-${occurrence.dueDate}")) { Text("撤回略過") }
-                    }
-                }
+                RecurringHistoryCard(occurrence, rules[occurrence.ruleId], payments.payment(occurrence), currentDate,
+                    busy, onTransaction, onUndo = { undoing = occurrence; undoSubmitted = false })
             }
             if (history.size > historyLimit) item {
                 OutlinedButton(onClick = { historyLimit += 20 }, modifier = Modifier.fillMaxWidth().testTag("history-show-more")) { Text("顯示更多處理紀錄") }
@@ -201,16 +233,37 @@ internal fun RecurringPanel(
     editing?.let { id ->
         RuleEditor(snapshot, snapshot.planning.rules.find { it.id == id }, busy, feedback, { editing = null }, onSave)
     }
-    confirming?.let { item -> ConfirmRecurringEditor(snapshot, item, busy, feedback, { confirming = null }, onConfirm, onSkip) }
+    confirming?.let { item ->
+        ConfirmRecurringEditor(snapshot, item, busy, feedback, { confirming = null }, onConfirm, payments,
+            onReview = { ids -> matchingIds = ids; linking = item }, onReceipt = onReceipt)
+    }
+    linking?.let { item ->
+        val candidates = remember(payments, item, matchingIds) {
+            val allowed = matchingIds
+            payments.candidates(item).filter { allowed == null || it.transaction.id in allowed }
+        }
+        RecurringLinkEditor(snapshot, item, candidates, busy, feedback,
+            onClose = { linking = null; linkedId = null },
+            onSubmit = { match -> linkedId = match.transaction.id; onLink(item, match) })
+    }
     skipping?.let { item ->
-        PlanningConfirmation("略過這次固定收支？", "${item.rule.title} · ${item.dueDate}\n不會產生交易，這次也不會再次提醒。", busy, feedback, "確認略過", "submit-skip", { skipping = null }) {
+        PlanningConfirmation("確認${item.rule.exemptLabel()}？",
+            "${item.rule.title} · ${item.dueDate}\n本期不產生交易，也不再提醒。若已經記帳，請改用「核對既有交易」。暫不處理可直接取消。",
+            busy, feedback, item.rule.exemptLabel(), "submit-skip", { skipping = null }) {
             skipSubmitted = true; onSkip(item.rule.id, item.dueDate)
         }
     }
     undoing?.let { occurrence ->
         val rule = snapshot.planning.rules.find { it.id == occurrence.ruleId }
-        PlanningConfirmation("撤回這次略過？", "${rule?.title ?: "固定收支"} · ${occurrence.dueDate}\n撤回後不會新增交易，也不會變動帳戶餘額。${if (rule?.active == false) "\n此規則仍保持暫停；恢復規則後，才會列入待確認。" else "\n這一期將回到待確認，由你確認後才入帳。"}", busy, feedback, "確認撤回", "submit-undo-skip", { undoing = null; undoSubmitted = false }) {
-            undoSubmitted = true; onUndoSkip(occurrence.ruleId, occurrence.dueDate)
+        val unlink = occurrence.status == OccurrenceStatus.LINKED
+        val action = if (unlink) "解除連結" else "撤回"
+        val effect = if (unlink) "保留原交易與帳戶餘額，不會重新入帳。" else "撤回後不會新增交易，也不會變動帳戶餘額。"
+        val pending = if (rule?.active == false) "此規則仍保持暫停，恢復規則後才會列入待確認。" else "這一期將回到待確認。"
+        PlanningConfirmation("確認${action}？", "${rule?.title ?: "固定收支"} · ${occurrence.dueDate}\n$effect\n$pending",
+            busy, feedback, "確認$action", if (unlink) "submit-unlink" else "submit-undo-skip",
+            { undoing = null; undoSubmitted = false }) {
+            undoSubmitted = true
+            if (unlink) onUnlink(occurrence) else onUndoSkip(occurrence.ruleId, occurrence.dueDate)
         }
     }
 }
@@ -283,7 +336,7 @@ private fun RuleEditor(snapshot: LedgerSnapshot, original: RecurringRule?, busy:
                 checkField(4)
                 val rule = RecurringRule(id, title.trim(), type, minor, requireNotNull(accountId), if (type == TransactionType.EXPENSE) categoryId else null, start.trim(), frequency, original?.active ?: true)
                 field = -1
-                Planning.saveRule(snapshot, rule)
+                // The repository validates the live ledger off the UI thread before committing.
                 if (rule == original) onClose() else { pending = rule; error = null; onSave(rule) }
             }
         }.onFailure {
@@ -335,7 +388,8 @@ private fun RuleEditor(snapshot: LedgerSnapshot, original: RecurringRule?, busy:
 @Composable
 private fun ConfirmRecurringEditor(
     snapshot: LedgerSnapshot, item: DueOccurrence, busy: Boolean, feedback: String?,
-    onClose: () -> Unit, onConfirm: (String, String, Long, String) -> Unit, onSkip: (String, String) -> Unit
+    onClose: () -> Unit, onConfirm: (String, String, Long, String) -> Unit, payments: RecurringPayments,
+    onReview: (Set<String>) -> Unit, onReceipt: (String) -> Unit
 ) {
     var amount by rememberSaveable(item.rule.id, item.dueDate) { mutableStateOf(Ledger.inputAmount(item.rule.amountMinor)) }
     var date by rememberSaveable(item.rule.id, item.dueDate) { mutableStateOf(item.dueDate) }
@@ -343,15 +397,21 @@ private fun ConfirmRecurringEditor(
     var errorField by remember { mutableIntStateOf(0) }
     var attempt by remember { mutableIntStateOf(0) }
     val anchors = remember { List(2) { BringIntoViewRequester() } }
-    var submitted by remember { mutableStateOf<OccurrenceStatus?>(null) }
+    var submitted by remember { mutableStateOf(false) }
+    val sameTitle = remember(payments, item) {
+        payments.candidates(item).map { it.transaction }.filter { it.title.trim() == item.rule.title.trim() }
+    }
     var candidates by remember(snapshot.transactions, snapshot.planning, amount, date) { mutableStateOf(emptyList<Transaction>()) }
     var preview by remember(candidates) { mutableStateOf(false) }
     val requestClose = rememberFormClose(canonicalAmount(amount) != item.rule.amountMinor.toString() || date.trim() != item.dueDate, busy, onClose)
     RevealPlanningError(error, errorField, attempt, anchors)
     LaunchedEffect(snapshot.planning.occurrences, submitted) {
-        if (submitted != null && snapshot.planning.occurrences.any {
-                it.ruleId == item.rule.id && it.dueDate == item.dueDate && it.status == submitted
-            }) onClose()
+        if (submitted && snapshot.planning.occurrences.any {
+                it.ruleId == item.rule.id && it.dueDate == item.dueDate && it.status == OccurrenceStatus.CONFIRMED
+            }) {
+            onClose()
+            onReceipt("已新增本期交易")
+        }
     }
     fun checkField(field: Int) {
         when (field) {
@@ -372,15 +432,14 @@ private fun ConfirmRecurringEditor(
             checkField(1)
             field = -1
             val enteredDate = date.trim()
-            val matches = RecurringDuplicates.matches(snapshot, item.rule, enteredDate, minor)
+            val matches = (RecurringDuplicates.matches(snapshot, item.rule, enteredDate, minor) + sameTitle).distinctBy { it.id }
             if (matches.isNotEmpty() && (!allowDuplicate || matches != candidates)) {
                 candidates = matches
                 return
             }
             candidates = emptyList()
-            Planning.confirm(snapshot, item.rule.id, item.dueDate, minor, enteredDate, today())
             error = null
-            submitted = OccurrenceStatus.CONFIRMED
+            submitted = true
             onConfirm(item.rule.id, item.dueDate, minor, enteredDate)
         }.onFailure { errorField = field; attempt++; error = it.message ?: "無法確認入帳。" }
     }
@@ -395,20 +454,24 @@ private fun ConfirmRecurringEditor(
         Column(Modifier.bringIntoViewRequester(anchors[1])) { PlanningTextField(date, { date = it }, "交易日期（yyyy-MM-dd）", "recurring-date", busy); FieldErrorText(error.takeIf { errorField == 1 }, "planning-form-error") }
     }
     if (candidates.isNotEmpty()) {
+        val eligible = remember(payments, candidates) {
+            val ids = candidates.mapTo(hashSetOf()) { it.id }
+            payments.candidates(item).mapNotNull { it.transaction.id.takeIf(ids::contains) }.toSet()
+        }
         if (preview) TransactionPreviewSheet(snapshot, candidates) { preview = false }
         else AlertDialog(
             onDismissRequest = { candidates = emptyList() },
             title = { Text("可能已經記過這筆") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("已有 ${candidates.size} 筆同日、同帳戶、同名且同額的${typeLabel(item.rule.type)}。略過本期會保留原交易，可從處理紀錄撤回。")
+                    Text("已有 ${candidates.size} 筆同帳戶、同名的${typeLabel(item.rule.type)}。請核對日期與金額，避免重複入帳。")
                     OutlinedButton(onClick = { preview = true }, enabled = !busy,
                         modifier = Modifier.fillMaxWidth().testTag("recurring-duplicate-preview")) { Text("查看既有紀錄") }
-                    Button(onClick = {
+                    if (eligible.isNotEmpty()) Button(onClick = {
                         candidates = emptyList()
-                        submitted = OccurrenceStatus.SKIPPED
-                        onSkip(item.rule.id, item.dueDate)
-                    }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("recurring-duplicate-skip")) { Text("已記過，略過本期") }
+                        onReview(eligible)
+                    }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("recurring-duplicate-link")) { Text("核對並連結既有交易") }
+                    else Text("僅可連結到期日前後 ${RecurringPayments.WINDOW_DAYS} 天內未全額退款的交易。", color = Muted)
                 }
             },
             confirmButton = {

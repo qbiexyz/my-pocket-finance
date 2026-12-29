@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -23,6 +24,26 @@ import java.time.YearMonth
 import kotlin.math.abs
 
 internal const val MOTION_MS = 160
+
+/** Only the incoming page moves. A second tap never has to wait for an outgoing tree. */
+@Composable
+internal fun Modifier.financePageMotion(page: Int): Modifier {
+    val transition = remember { androidx.compose.animation.core.Animatable(1f) }
+    val previous = remember { mutableIntStateOf(page) }
+    LaunchedEffect(page) {
+        if (page != previous.intValue) {
+            val direction = if (page > previous.intValue) 1f else -1f
+            previous.intValue = page
+            transition.snapTo(1f - direction)
+            transition.animateTo(1f, tween(MOTION_MS))
+        }
+    }
+    return graphicsLayer {
+        val offset = 1f - transition.value
+        translationX = 8.dp.toPx() * offset
+        alpha = 1f - .12f * abs(offset)
+    }
+}
 
 @Composable
 internal fun DisclosureArrow(expanded: Boolean, label: String? = null) {

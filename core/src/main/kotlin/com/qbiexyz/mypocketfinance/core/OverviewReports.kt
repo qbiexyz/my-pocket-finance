@@ -23,9 +23,40 @@ enum class TrendWindow(val label: String) {
 
 data class ExpenseSlice(val key: String, val label: String, val amountMinor: Long)
 
+/** Validate the original ledger once. Never validate a filtered copy with missing linked rows. */
+class OverviewIndex(snapshot: LedgerSnapshot, today: java.time.LocalDate) {
+    init {
+        val errors = Ledger.validate(snapshot)
+        require(errors.isEmpty()) { errors.joinToString("\n") }
+    }
+    private val cutoff = today.toString()
+    private val byMonth = snapshot.transactions.groupBy { it.date.take(7) }
+
+    fun summary(range: MonthRange, includeFuture: Boolean = false): MonthSummary {
+        val from = range.start.toString()
+        val through = range.end.toString()
+        val rows = if (from == through) byMonth[from].orEmpty()
+            else byMonth.filterKeys { it in from..through }.values.flatten()
+        return Ledger.summarize(if (includeFuture) rows else rows.filter { it.date <= cutoff })
+    }
+}
+
 object OverviewReports {
     fun summary(snapshot: LedgerSnapshot, period: MonthRange): MonthSummary =
         Ledger.periodSummary(snapshot, period)
+
+    /** Use the refund's posting period and allocated portions, even across purchase months. */
+    fun refundsByCategory(snapshot: LedgerSnapshot, period: MonthRange): Map<String, Long> {
+        val totals = mutableMapOf<String, Long>()
+        snapshot.transactions.forEach { tx ->
+            if (tx.type == TransactionType.REFUND && period.contains(tx.date)) {
+                SplitTransactions.portions(tx).forEach { part ->
+                    totals[part.categoryId] = Math.addExact(totals[part.categoryId] ?: 0L, part.amountMinor)
+                }
+            }
+        }
+        return totals
+    }
 
     /** Only expense portions contribute, so card repayments and transfers are never counted twice. */
     fun slices(snapshot: LedgerSnapshot, summary: MonthSummary, major: String? = null): List<ExpenseSlice> {

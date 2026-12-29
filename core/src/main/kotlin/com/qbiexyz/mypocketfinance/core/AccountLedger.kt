@@ -26,16 +26,17 @@ object AccountLedger {
         val account = requireNotNull(snapshot.accounts.find { it.id == accountId }) { "找不到帳戶" }
         val errors = Ledger.validate(snapshot)
         require(errors.isEmpty()) { errors.joinToString("\n") }
-        val trades = snapshot.investments.filter { it.bankAccountId == accountId && !it.awaitingTwdSettlement }
-            .sortedBy { it.cashDate }
+        val lines = AccountActivity.bankLines(snapshot.investments, accountId)
         val investmentBalances = linkedMapOf<String, Long>()
         var balance = account.openingMinor
         var next = 0
         fun postThrough(date: String) {
-            while (next < trades.size && trades[next].cashDate <= date) {
-                val event = trades[next++]
-                balance = Math.addExact(balance, Investments.bankChange(event))
-                investmentBalances[event.id] = balance
+            while (next < lines.size && lines[next].date <= date) {
+                val line = lines[next++]
+                val net = line.netMinor ?: continue
+                // One bank posting has one balance, even if several fills contributed.
+                balance = (balance.toBigInteger() + net).toLongExactCompat()
+                line.events.forEach { investmentBalances[it.id] = balance }
             }
         }
         return try {

@@ -83,11 +83,11 @@ class PlanningWorkflowTest {
         listItem("recurring-list", "confirm-bill-$date").performClick()
         compose.onNodeWithTag("recurring-amount").performTextReplacement("15.55")
         compose.onNodeWithTag("recurring-date").performTextReplacement(date.plusDays(1).toString())
-        compose.onNodeWithTag("submit-recurring").performClick()
+        compose.waitForInputLayout(compose.onNodeWithTag("submit-recurring")).assertIsEnabled().performClick()
         compose.onNodeWithTag("planning-form-error").assertExists()
         assertEquals(before.transactions, ledger().transactions)
         compose.onNodeWithTag("recurring-date").performScrollTo().performTextReplacement(date.toString())
-        compose.onNodeWithTag("submit-recurring").performClick()
+        compose.waitForInputLayout(compose.onNodeWithTag("submit-recurring")).assertIsEnabled().performClick()
         awaitClosed { ledger().planning.occurrences.any { it.ruleId == "bill" } }
         val confirmed = ledger()
         assertEquals(before.transactions.size + 1, confirmed.transactions.size)

@@ -95,7 +95,7 @@ class UsabilityWorkflowTest {
         nav("帳戶"); listItem("accounts-list", "account-more-bank").performClick()
         compose.onNodeWithTag("account-quick-bank").performClick()
         compose.onNodeWithTag("entry-amount").performTextReplacement("25")
-        compose.onNodeWithTag("save-transaction").performClick()
+        compose.waitForInputLayout(compose.onNodeWithTag("save-transaction")).assertIsEnabled().performClick()
         compose.onNodeWithText("請選擇收款帳戶。").assertExists()
         compose.onNodeWithTag("entry-title").performScrollTo().performTextReplacement("轉出測試")
         compose.onNodeWithText("請選擇收款帳戶。").assertExists()
@@ -193,7 +193,7 @@ class UsabilityWorkflowTest {
         compose.onNodeWithTag("confirm-trash-delete").performClick()
         waitRows(fixture.transactions.size - 1)
         compose.onNodeWithTag("occurrence-transaction-${occurrence.id}").assertDoesNotExist()
-        compose.onNodeWithText("對應交易已刪除，這次仍維持已處理。").assertExists()
+        compose.onNodeWithText("原交易已刪除，本期仍維持已處理。").assertExists()
         assertEquals(next, Planning.nextOccurrences(read())["rent"])
         compose.onNodeWithText("撤回").performClick(); waitRows(fixture.transactions.size)
         compose.waitUntil(15_000) {

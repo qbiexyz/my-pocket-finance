@@ -148,7 +148,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
     var planningEntryKey by rememberSaveable { mutableIntStateOf(0) }
     val pageStates = rememberSaveableStateHolder()
     val planningToday = rememberLedgerToday()
-    val dueCount = remember(snapshot, planningToday) { runCatching { Planning.pending(snapshot, planningToday).size }.getOrDefault(0) }
+    val dueCount = remember(snapshot, planningToday) { runCatching { PlanningProjection(snapshot).due(planningToday).size }.getOrDefault(0) }
     var investmentsOpen by rememberSaveable { mutableStateOf(false) }
     var investmentSymbol by rememberSaveable { mutableStateOf<String?>(null) }
     var investmentBuyAccountId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -334,8 +334,16 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
             leaveTransactions(3)
         }
     }
+    var reviewDefaults by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(message) {
-        message?.let { snackbar.showSnackbar(it); vm.dismissMessage() }
+        message?.let {
+            if (it == FinanceViewModel.RESTORED) {
+                snackbar.currentSnackbarData?.dismiss()
+                if (snackbar.showSnackbar(it, "檢查偏好", withDismissAction = true,
+                        duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) reviewDefaults = true
+            } else snackbar.showSnackbar(it)
+            vm.dismissMessage()
+        }
     }
     LaunchedEffect(page) {
         // A contextual undo prompt must not cover actions on the next page.
@@ -412,7 +420,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                 }
             }
         ) { padding ->
-            Column(Modifier.padding(padding).fillMaxSize()) {
+            Column(Modifier.padding(padding).fillMaxSize().financePageMotion(page)) {
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (page == 3 && reviewingPlanning) {
                     TextButton(onClick = ::finishReview, modifier = Modifier.testTag("return-to-review")) {
@@ -477,6 +485,13 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                     3 -> PlanningScreen(
                         snapshot = snapshot, busy = busy, feedback = message,
                         onSaveRule = vm::saveRule, onConfirm = vm::confirmRecurring, onSkip = vm::skipRecurring, onUndoSkip = vm::undoSkipped,
+                        onLink = vm::linkRecurring, onUnlink = vm::unlinkRecurring,
+                        onReceipt = { text ->
+                            snackbarScope.launch {
+                                snackbar.currentSnackbarData?.dismiss()
+                                snackbar.showSnackbar(text)
+                            }
+                        },
                         onSaveBudget = vm::saveBudget, onDeleteBudget = vm::deleteBudget, onCopyBudgets = vm::copyBudgets,
                         onSaveGoal = vm::saveGoal, onAllocate = vm::allocateGoal, onDeleteGoal = vm::deleteGoal,
                         notificationsEnabled = notificationsEnabled,
@@ -535,6 +550,7 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
                         FinanceReviewPanel(snapshot, planningToday, destination.monday, threshold,
                             onTransaction = { editTransaction(it) },
                             onInvestment = { openInvestments(it) }, onForecast = { forecastOpen = true },
+                            onInvestmentEvent = { openInvestments(eventId = it) },
                             onReview = { reviewOverlay = true }, reviewPeriod = destination.period)
                     }
                 }
@@ -601,6 +617,12 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
         billingCard?.let { id ->
             CardStatementSheet(snapshot, id, busy, message, { billingCard = null; editingBillMonth = null; requestedBillMonth = null },
                 vm::saveCardSetup, vm::saveCardBill, vm::confirmCardBill, requestedMonth = requestedBillMonth,
+                onForecast = {
+                    billingCard = null
+                    editingBillMonth = null
+                    requestedBillMonth = null
+                    forecastOpen = true
+                },
                 onStatementItem = { tx, bill -> editTransaction(tx, bill) }) { bill ->
                 ForeignStatementItems(snapshot, bill) { tx -> editTransaction(tx, bill) }
             }
@@ -685,6 +707,10 @@ fun PocketFinanceApp(vm: FinanceViewModel, quickEntryRequest: Int = 0, planningR
             }
         )
         pendingImport?.let { LedgerImportConfirmation(it, busy, message, vm::cancelImport, vm::confirmImport) }
+        if (reviewDefaults) AccountDefaultsSheet(snapshot, threshold, { reviewDefaults = false }) {
+            threshold = it
+            prefs.threshold = it
+        }
       }
     }
 }

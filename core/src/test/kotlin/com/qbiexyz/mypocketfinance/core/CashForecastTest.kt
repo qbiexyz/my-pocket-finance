@@ -17,6 +17,18 @@ class CashForecastTest {
         bank.id, "rent", "2026-12-15", RecurrenceFrequency.MONTHLY)
     private fun forecast(s: LedgerSnapshot) = CashForecast.days(s, date).filter { it.accountId == bank.id }
 
+    @Test fun earliestMinimumCoversLaterBillsAndExcludesUnpostedSalary() {
+        val ledger = book.copy(accounts = listOf(bank.copy(openingMinor = 3_000_000), other, card),
+            investments = listOf(buy.copy(priceMinor = 5_000)), transactions = listOf(salary),
+            planning = PlanningData(cardBills = listOf(bill.copy(actualMinor = 1_500_000))))
+        val days = forecast(ledger)
+        assertNull(CashForecast.warning(days))
+        val low = CashForecast.minimum(days.reversed())
+        assertEquals(date.plusDays(2), low.date)
+        assertEquals(1_000_000.toBigInteger(), low.conservativeMinor)
+        assertEquals(4_000_000.toBigInteger(), low.knownBalanceMinor)
+    }
+
     @Test fun firstShortfallUsesTheEarliestDateEvenWhenTheLargestGapIsLater() {
         val ledger = book.copy(investments = listOf(buy), transactions = listOf(salary),
             planning = PlanningData(cardBills = listOf(bill)))

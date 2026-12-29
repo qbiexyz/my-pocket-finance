@@ -118,7 +118,7 @@ class LedgerPersistenceTest {
 
         val migrated = repository.snapshot()
 
-        assertEquals(10, migrated.schemaVersion)
+        assertEquals(11, migrated.schemaVersion)
         assertEquals(listOf("吃", "飲料"), migrated.quickNames)
         assertEquals(emptyList<String>(), SnapshotChecks.compare(original, migrated))
         assertEquals(original.accounts, migrated.accounts)
@@ -140,7 +140,7 @@ class LedgerPersistenceTest {
 
         val oldBackup = fixture("old").copy(schemaVersion = 1)
         repository.replace(oldBackup, requireEmpty = false)
-        assertEquals(10, repository.snapshot().schemaVersion)
+        assertEquals(11, repository.snapshot().schemaVersion)
         assertEquals(listOf("吃", "飲料"), repository.snapshot().quickNames)
         assertEquals(emptyList<String>(), SnapshotChecks.compare(oldBackup, repository.snapshot()))
 

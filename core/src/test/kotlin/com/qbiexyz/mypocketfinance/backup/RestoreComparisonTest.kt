@@ -7,6 +7,13 @@ class RestoreComparisonTest {
     private val tx = Transaction("one", "2026-12-20", TransactionType.EXPENSE, "私人明細", 1234500)
     private val sample = LedgerSnapshot(exportedAt = "2026-12-18T16:00:00Z", transactions = listOf(tx, tx.copy(id = "two")))
 
+    @Test fun lastPostedDateExcludesScheduledTransactions() {
+        val later = sample.copy(transactions = listOf(tx.copy(date = "2027-01-01")))
+        val text = RestoreComparison.describe(sample, later, java.time.LocalDate.parse("2026-12-20"))
+        assertContains(text, "2026-12-20 → 尚無")
+        assertFalse("2027-01-01" in text)
+    }
+
     @Test fun sameCountCanHideRemovedAndChangedRecords() {
         val revised = sample.copy(transactions = listOf(tx.copy(amountMinor = 100), tx.copy(id = "three")))
         val text = RestoreComparison.describe(sample, revised)

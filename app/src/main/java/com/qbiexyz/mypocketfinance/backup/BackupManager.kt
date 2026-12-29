@@ -61,6 +61,7 @@ class BackupManager(
     private val redirect = "pcloud-oauth://${this.context.packageName}"
 
     internal fun changes() = status.backupChanges()
+    internal fun archiveGeneration() = status.getString("zip_generation", null)
 
     // Re-evaluate age and overdue status only at the next actual boundary.
     internal fun nextStatusDelay(): Long? {
@@ -263,6 +264,9 @@ class BackupManager(
         val failures = buildList {
             if (status.getBoolean("reconnect", false)) add(BackupAlert(BackupIssue.RECONNECT, "請重新連線 pCloud"))
             status.getString("excel_error", null)?.let { add(BackupAlert(BackupIssue.EXCEL, "Excel 更新未完成：$it")) }
+            if (!status.contains("excel_error")) status.getString("workbook_warning", null)?.let {
+                add(BackupAlert(BackupIssue.EXCEL, it))
+            }
             if (overdue) add(BackupAlert(BackupIssue.OVERDUE, "已超過 48 小時未完成雲端檢查，請確認排程與背景執行"))
             status.getString("last_error", null)?.let { add(BackupAlert(BackupIssue.ZIP, "備份未完成：$it")) }
             connectionError?.let { add(it) }
@@ -324,21 +328,25 @@ class BackupManager(
                 // workbook exactly like a failed one; still check day, content and remote ownership.
                 val retryExcel = status.contains("excel_error") ||
                     (!changed && content.ledger != status.getString("excel_ledger", null))
-                val reuse = !changed && previous != null && priorDay != null && priorDay <= today &&
-                    (!manual || (retryExcel && previous == name && !quotes)) &&
-                    !(quotes && priorDay.plusDays(7) <= today) && store.intact(previous)
+                val candidate = previous?.takeIf { !changed && priorDay != null && priorDay <= today &&
+                    (!manual || (retryExcel && it == name && !quotes)) &&
+                    !(quotes && priorDay.plusDays(7) <= today) }
+                val inventory = candidate?.let(store::inventory)
+                val reuse = inventory?.archiveIntact == true
+                var workbook = inventory?.workbook
                 val path = if (reuse) checkNotNull(previous) else name
                 if (!reuse) {
                     trace.begin(BackupStep.ZIP)
                     store.publish(path, content.ledger + content.quotes) { LedgerZip.encode(snapshot) }
                     check(status.edit().putString("last_path", path).putString("cloud_ledger", content.ledger)
                         .putString("cloud_quotes", content.quotes).remove("last_error")
+                        .putString("zip_generation", UUID.randomUUID().toString())
                         .putLong(if (manual) "last_manual_success" else "last_auto_success", clock.millis()).commit())
                 }
                 trace.begin(BackupStep.ZIP_VERIFIED)
                 if (!reuse || status.contains("cleanup_warning")) {
                     try {
-                        store.prune(path)
+                        workbook = store.prune(path)
                         status.edit().remove("cleanup_warning").apply()
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
@@ -357,9 +365,16 @@ class BackupManager(
                         AnalysisWorkbook.encode(snapshot, today, threshold, bank, now)
                     }
                     check(status.edit().putString("excel_content", key).putString("excel_ledger", content.ledger)
-                        .putLong("excel_success", clock.millis()).remove("excel_error").commit())
+                        .putLong("excel_success", clock.millis()).remove("excel_error").remove("workbook_warning").commit())
                     trace.begin(BackupStep.BOTH_VERIFIED)
                     excelStep = false
+                } else if (workbook != null) {
+                    val warning = when (workbook) {
+                        CloudArchiveStore.WorkbookState.MISSING -> "找不到財務分析.xlsx，點「立即備份」重新產生。ZIP 仍可還原。"
+                        CloudArchiveStore.WorkbookState.CHANGED -> "Excel 版本與上次驗證不同，已保留原檔。請先改名再備份。ZIP 仍可還原。"
+                        CloudArchiveStore.WorkbookState.VERIFIED -> null
+                    }
+                    status.edit().putString("workbook_warning", warning).apply()
                 }
                 val edit = status.edit().remove("last_error")
                 if (slot != null) edit.putLong("last_auto_slot", slot.toEpochMilli())
@@ -388,9 +403,9 @@ class BackupManager(
         withCloud(CloudTask.LIST) { trace -> archive(trace).versions() }
     }
 
-    suspend fun download(path: String): LedgerSnapshot = withContext(Dispatchers.IO) {
+    suspend fun download(path: String, expected: BackupFileInfo? = null): LedgerSnapshot = withContext(Dispatchers.IO) {
         withCloud(CloudTask.RESTORE) { trace ->
-            val bytes = archive(trace).restore(path)
+            val bytes = archive(trace).restore(path, expected)
             try { LedgerZip.decode(bytes).also { require(it.hasLedger() && Ledger.validate(it).isEmpty()) } }
             finally { bytes.fill(0) }
         }

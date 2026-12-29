@@ -39,18 +39,30 @@ class CloudArchiveStore(private val drive: CloudDrive, private val receipts: Rec
 
     fun versions(): List<BackupFileInfo> = drive.list().mapNotNull { file ->
         date(file.name)?.let {
-            BackupFileInfo(file.name, file.size, Instant.ofEpochSecond(file.modified))
+            BackupFileInfo(file.name, file.size, Instant.ofEpochSecond(file.modified), file.version())
         }
     }.sortedByDescending { it.name }
 
-    fun restore(name: String): ByteArray {
+    fun restore(name: String, expected: BackupFileInfo? = null): ByteArray {
         require(date(name) != null) { "請選擇有效的 ZIP 版本" }
         val file = find(name) ?: throw CloudException("備份已變動，請重新讀取版本")
-        return drive.download(file, LedgerZip.MAX_BYTES)
+        fun checkVersion(current: CloudFile?) {
+            if (expected != null && (expected.name != name || current == null || expected.version != current.version()))
+                throw CloudException("這份 ZIP 已變動，請重新讀取版本再預覽")
+        }
+        checkVersion(file)
+        val data = drive.download(file, LedgerZip.MAX_BYTES)
+        try {
+            if (expected != null) checkVersion(find(name))
+            return data
+        } catch (failure: Exception) {
+            data.fill(0)
+            throw failure
+        }
     }
 
-    private fun find(name: String): CloudFile? {
-        val matches = drive.list().filter { it.name.equals(name, ignoreCase = true) }
+    private fun find(name: String, files: List<CloudFile> = drive.list()): CloudFile? {
+        val matches = files.filter { it.name.equals(name, ignoreCase = true) }
         if (matches.size > 1 || matches.firstOrNull()?.name?.let { it != name } == true) conflict(name)
         return matches.firstOrNull()
     }
@@ -64,6 +76,24 @@ class CloudArchiveStore(private val drive: CloudDrive, private val receipts: Rec
         receipts.get("file:" + file.name) == file.version()
 
     fun intact(name: String) = find(name)?.let(::owns) == true
+
+    enum class WorkbookState { VERIFIED, MISSING, CHANGED }
+    data class Inventory(val archiveIntact: Boolean, val workbook: WorkbookState)
+
+    /** One directory listing covers both receipts. An Excel issue never invalidates a good ZIP. */
+    fun inventory(archive: String): Inventory {
+        val files = drive.list()
+        return Inventory(find(archive, files)?.let(::owns) == true, workbookState(files))
+    }
+
+    private fun workbookState(files: List<CloudFile>): WorkbookState {
+        val workbooks = files.filter { it.name.equals(WORKBOOK, ignoreCase = true) }
+        return when {
+            workbooks.isEmpty() -> WorkbookState.MISSING
+            workbooks.singleOrNull()?.let { it.name == WORKBOOK && owns(it) } == true -> WorkbookState.VERIFIED
+            else -> WorkbookState.CHANGED
+        }
+    }
 
     private fun verify(file: CloudFile, pending: Pending, onMismatch: () -> Unit = {}) {
         val bytes = drive.download(file, limit(pending.destination))
@@ -130,7 +160,7 @@ class CloudArchiveStore(private val drive: CloudDrive, private val receipts: Rec
     }
 
     /** Keep today's file and the most recent earlier successful day. Unknown files are never pruned. */
-    fun prune(current: String) {
+    fun prune(current: String): WorkbookState {
         val today = requireNotNull(date(current))
         val files = drive.list()
         val latest = files.singleOrNull { it.name == current }
@@ -141,6 +171,7 @@ class CloudArchiveStore(private val drive: CloudDrive, private val receipts: Rec
             drive.delete(file)
             receipts.put("file:" + file.name, null)
         }
+        return workbookState(files)
     }
 
     fun probe() {

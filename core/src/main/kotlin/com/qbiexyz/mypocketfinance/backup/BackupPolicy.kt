@@ -23,4 +23,4 @@ object DailyBackupSchedule {
         latestSlot(now, zone, minuteOfDay).takeIf { it >= enabledAt && (completedSlot == null || it > completedSlot) }
 }
 
-data class BackupFileInfo(val name: String, val bytes: Long? = null, val createdAt: Instant? = null)
+data class BackupFileInfo(val name: String, val bytes: Long? = null, val createdAt: Instant? = null, val version: String? = null)

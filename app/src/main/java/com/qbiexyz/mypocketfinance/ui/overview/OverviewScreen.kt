@@ -3,27 +3,22 @@
 package com.qbiexyz.mypocketfinance.ui
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -31,22 +26,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.qbiexyz.mypocketfinance.core.*
 import java.time.YearMonth
-import kotlin.math.atan2
-import kotlin.math.hypot
 
 internal fun periodLabel(period: MonthRange): String = if (period.start == period.end) "${period.start.year} 年 ${period.start.monthValue} 月"
     else "${period.start} ～ ${period.end}"
@@ -78,10 +66,22 @@ internal fun OverviewScreen(
         if (snapshot.transactions.none { it.date > cutoff }) snapshot
         else snapshot.copy(transactions = snapshot.transactions.filter { it.date <= cutoff })
     }
-    val result = remember(recorded, period) { runCatching { OverviewReports.summary(recorded, period) } }
-    val withFuture = remember(snapshot, period, currentDate) {
-        if (snapshot.transactions.any { period.contains(it.date) && it.date > currentDate.toString() })
-            runCatching { OverviewReports.summary(snapshot, period) }.getOrNull() else null
+    val index = if (snapshot.transactions.size + snapshot.investments.size < 150) {
+        remember(snapshot, currentDate) { runCatching { OverviewIndex(snapshot, currentDate) } }
+    } else {
+        val loaded = remember(snapshot, currentDate) { mutableStateOf<Result<OverviewIndex>?>(null) }
+        LaunchedEffect(loaded) {
+            loaded.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                runCatching { OverviewIndex(snapshot, currentDate) }
+            }
+        }
+        loaded.value
+    }
+    val result = remember(index, period) { index?.mapCatching { it.summary(period) } }
+    val withFuture = remember(index, period) {
+        val cutoff = currentDate.toString()
+        if (snapshot.transactions.any { it.date > cutoff && period.contains(it.date) })
+            index?.mapCatching { it.summary(period, includeFuture = true) }?.getOrNull() else null
     }
     val forecast = if (onReview != null || onForecast != null) rememberForecast(snapshot, currentDate, thresholdMinor) else null
     // The funding card already opens all warnings. Other checks still link to their own editors.
@@ -129,9 +129,6 @@ internal fun OverviewScreen(
                     }
                 }
             } else item(key = "assets") { CurrentAssetsCard(snapshot, onNetWorth = { showWorth = true }) }
-            if (onWeekly != null && snapshot.accounts.isNotEmpty()) item(key = "today") {
-                DailyReviewLink(snapshot, currentDate, reviewPeriod) { onWeekly(reviewPeriod) }
-            }
             if (reviews.isNotEmpty() || showFunding) item(key = "attention") {
                 Column(Modifier.fillMaxWidth().animateContentSize(tween(MOTION_MS))) {
                     if (onForecast != null && showFunding) ForecastButton(snapshot, forecast, true, onForecast)
@@ -158,11 +155,11 @@ internal fun OverviewScreen(
                     }
                 }
             }
-            item {
+            item(key = "summary") {
                 Card(Modifier.fillMaxWidth().testTag("overview-summary").horizontalAction(!custom) { moveMonth(month, it, onMonth) }, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = RoundedCornerShape(20.dp)) {
                     Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (custom) "所選期間結餘" else if (month == YearMonth.from(currentDate)) "本月結餘" else "所選月份結餘", style = MaterialTheme.typography.labelLarge, color = Muted)
-                        result.fold(onSuccess = { summary ->
+                        if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth()) else result.fold(onSuccess = { summary ->
                             val net = summary.incomeMinor.toBigInteger() - summary.expenseMinor.toBigInteger()
                             AmountText(if (hidden) "NT$ ••••" else "NT$ ${money(net)}",
                                 color = balanceColor(net.signum().toLong()), style = MaterialTheme.typography.headlineLarge)
@@ -210,12 +207,15 @@ internal fun OverviewScreen(
                     }
                 }
             }
-            item {
-                result.fold(onSuccess = { summary ->
+            if (onWeekly != null && snapshot.accounts.isNotEmpty()) item(key = "today") {
+                DailyReviewLink(snapshot, currentDate, reviewPeriod) { onWeekly(reviewPeriod) }
+            }
+            item(key = "expenses") {
+                result?.fold(onSuccess = { summary ->
                     ExpenseDonut(recorded, summary, period, onCategory)
                 }, onFailure = { Text("無法計算支出，請縮小月份區間。", color = Coral) })
             }
-            item(key = "trend") { OverviewTrend(recorded, YearMonth.from(currentDate), onTrendMonth) }
+            item(key = "trend") { OverviewTrend(recorded, YearMonth.from(currentDate), onTrendMonth, index?.getOrNull()) }
 
         }
     }
@@ -284,127 +284,8 @@ internal fun MonthRangeDialog(initial: MonthRange, onDismiss: () -> Unit, onSave
     }, dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } })
 }
 
-internal val ChartColors = listOf(Accent, Color(0xFFB5E0DA), Coral, Color(0xFFFFD784), Color(0xFFC9ACEE), Color(0xFF75C7D5))
-
 @Composable
-private fun ExpenseDonut(snapshot: LedgerSnapshot, summary: MonthSummary, period: MonthRange, onTransactions: (String, String?, MonthRange) -> Unit) {
-    val format = moneyFormatter()
-    var major by rememberSaveable(period.start.toString(), period.end.toString()) { mutableStateOf<String?>(null) }
-    var minor by rememberSaveable(major, period.start.toString(), period.end.toString()) { mutableStateOf<String?>(null) }
-    var expanded by rememberSaveable(major, period.start.toString(), period.end.toString()) { mutableStateOf(false) }
-    val slices = remember(snapshot, summary, major) { OverviewReports.slices(snapshot, summary, major) }
-    val total = slices.sumOf { it.amountMinor }
-    val colorSlots = remember(snapshot.categories, major) { ExpensePalette.slots(snapshot.categories, major, ChartColors.size) }
-    val hasOther = slices.size > 6
-    val chart = if (hasOther) slices.take(5) + ExpenseSlice("", "其他", slices.drop(5).sumOf { it.amountMinor }) else slices
-    val visible = remember(colorSlots, chart) {
-        ExpensePalette.visible(colorSlots, chart.map { it.key }.filter { it.isNotEmpty() }, ChartColors.size)
-    }
-    fun sliceColor(slice: ExpenseSlice): Color = visible[slice.key]?.let(ChartColors::get) ?: Muted
-    val focus by animateFloatAsState(if (minor == null) 0f else 1f, tween(MOTION_MS), label = "slice emphasis")
-    val reveal = remember(period, major) { androidx.compose.animation.core.Animatable(.9f) }
-    LaunchedEffect(reveal) { reveal.animateTo(1f, tween(MOTION_MS)) }
-    fun choose(index: Int) {
-        if (hasOther && index == 5) expanded = !expanded
-        else if (major == null) major = chart[index].key else minor = chart[index].key
-    }
-    Card(Modifier.fillMaxWidth().testTag("expense-breakdown"), colors = CardDefaults.cardColors(containerColor = Panel)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (major != null) IconButton(onClick = { major = null }, modifier = Modifier.size(48.dp).testTag("expense-back")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回大分類") }
-                Text(major ?: "支出去哪裡", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (major != null) TextButton(onClick = { onTransactions(requireNotNull(major), minor, period) }, modifier = Modifier.testTag("expense-transactions")) { Text("查看交易") }
-            }
-            if (summary.refundMinor > 0) Text("占比依原始支出計算；退款 ${format(summary.refundMinor)} · 淨支出 ${format(summary.expenseMinor)}", color = Muted, style = MaterialTheme.typography.bodySmall)
-            if (total == 0L) Text("這段期間還沒有支出", color = Muted, modifier = Modifier.padding(vertical = 16.dp))
-            else {
-                val selected = slices.find { it.key == minor }
-                val amount = format(selected?.amountMinor ?: total)
-                val amountBelow = LocalDensity.current.fontScale >= 1.3f || amount.length > 10
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(184.dp).testTag("expense-donut").semantics {
-                        contentDescription = chart.joinToString("；") { "${it.label} ${format(it.amountMinor)}" }
-                    }.pointerInput(chart, major) {
-                        detectTapGestures { point ->
-                            val dx = point.x - size.width / 2f; val dy = point.y - size.height / 2f
-                            val radius = size.width / 2f
-                            if (hypot(dx, dy) in radius * .65f..radius) {
-                                val angle = ((Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())) + 450) % 360)
-                                var boundary = 0.0
-                                val index = chart.indexOfFirst { boundary += it.amountMinor.toDouble() / total * 360; angle < boundary }.coerceAtLeast(0)
-                                choose(index)
-                            }
-                        }
-                    }) {
-                        val stroke = size.width * .14f
-                        val inset = size.width * .09f
-                        var startAngle = -90f
-                        chart.forEachIndexed { index, slice ->
-                            val sweep = (slice.amountMinor.toDouble() / total * 360).toFloat()
-                            val selectedSlice = slice.key == minor
-                            val width = stroke * reveal.value * if (selectedSlice) 1f + .22f * focus else 1f
-                            drawArc(sliceColor(chart[index]), startAngle, sweep, false,
-                                topLeft = Offset(inset, inset), size = Size(size.width - 2 * inset, size.height - 2 * inset),
-                                alpha = if (selectedSlice) 1f else 1f - .48f * focus, style = Stroke(width))
-                            startAngle += sweep
-                        }
-                    }
-                    Column(Modifier.width(110.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(selected?.label ?: if (major == null) { if (summary.refundMinor > 0) "原始支出" else "期間支出" } else "分類支出", color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-                        if (!amountBelow) AmountText(amount, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                }
-                if (amountBelow) AmountText(amount, Modifier.align(Alignment.CenterHorizontally).testTag("donut-amount"), color = MaterialTheme.colorScheme.onSurface)
-                chart.forEachIndexed { index, slice ->
-                    ExpenseLegend(slice, total, sliceColor(chart[index]), slice.key == minor,
-                        if (hasOther && index == 5) "expense-other" else "expense-slice-${slice.key}") { choose(index) }
-                }
-                if (hasOther && expanded) slices.drop(5).forEach { slice ->
-                    ExpenseLegend(slice, total, sliceColor(slice), slice.key == minor, "expense-slice-${slice.key}") {
-                        if (major == null) major = slice.key else minor = slice.key
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ExpenseLegend(slice: ExpenseSlice, total: Long, color: Color, selected: Boolean, tag: String, onClick: () -> Unit) {
-    val format = moneyFormatter()
-    val tint by animateColorAsState(if (selected) Accent.copy(alpha = .13f) else Color.Transparent, tween(MOTION_MS), label = "category")
-    val percent = java.lang.String.format(java.util.Locale.TAIWAN, "%.1f%%", slice.amountMinor.toDouble() / total * 100)
-    val amount = format(slice.amountMinor)
-    // The marker stays with the label, even if the numbers wrap onto a second line.
-    @Composable fun Label(modifier: Modifier) {
-        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Box(Modifier.size(9.dp).background(color, CircleShape).testTag("$tag-dot"))
-            Text(slice.label, Modifier.testTag("$tag-name"), style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth().testTag(tag).clickable(onClick = onClick)
-        .background(tint, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp)) {
-        val stacked = maxWidth < 244.dp || LocalDensity.current.fontScale >= 1.3f || amount.length > 11 || slice.label.length > 6
-        val detail: @Composable RowScope.() -> Unit = {
-            AmountText(amount, Modifier.weight(1f).wrapContentWidth(Alignment.End),
-                color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium)
-            Text(percent, Modifier.widthIn(min = 46.dp), color = Muted, textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"))
-            Icon(Icons.Default.ChevronRight, null, tint = Muted, modifier = Modifier.size(16.dp))
-        }
-        val gap = Arrangement.spacedBy(8.dp)
-        if (stacked) Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp)) {
-            Label(Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically, content = detail)
-        } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
-            Label(Modifier.weight(1.12f))
-            detail()
-        }
-    }
-}
-
-@Composable
-internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth, onMonth: ((YearMonth) -> Unit)? = null) {
+internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth, onMonth: ((YearMonth) -> Unit)? = null, index: OverviewIndex? = null) {
     val format = moneyFormatter()
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("display_preferences", android.content.Context.MODE_PRIVATE) }
@@ -441,7 +322,7 @@ internal fun OverviewTrend(snapshot: LedgerSnapshot, current: YearMonth, onMonth
                 }
             }
             if (expanded && (window == TrendWindow.THIS_YEAR || window == TrendWindow.YEAR)) {
-                val totals = remember(snapshot, period) { runCatching { OverviewReports.summary(snapshot, period) }.getOrNull() }
+                val totals = remember(snapshot, period, index) { runCatching { index?.summary(period) ?: OverviewReports.summary(snapshot, period) }.getOrNull() }
                 if (totals != null) Text("收入 ${format(totals.incomeMinor)} · 淨支出 ${format(totals.expenseMinor)}",
                     modifier = Modifier.testTag("annual-totals"), style = MaterialTheme.typography.bodyMedium)
             }

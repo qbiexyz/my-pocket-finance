@@ -8,13 +8,12 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
-import java.util.PriorityQueue
 import java.util.UUID
 
 /** Planning metadata never changes money except for an explicitly confirmed recurring entry. */
 object Planning {
     private val taipei = ZoneId.of("Asia/Taipei")
-    private val lastDate = LocalDate.of(9999, 12, 31)
+    internal val lastDate = LocalDate.of(9999, 12, 31)
 
     /** Pure structural checks: no calls to Ledger.validate/balances or LedgerInsights.assets. */
     fun validate(snapshot: LedgerSnapshot): List<String> {
@@ -50,6 +49,7 @@ object Planning {
         if (data.occurrences.map { it.ruleId to it.dueDate }.distinct().size != data.occurrences.size) {
             errors += "固定收支同一期不可重複處理"
         }
+        val usedIds = hashSetOf<String>()
         data.occurrences.forEach { occurrence ->
             val label = "固定收支紀錄 ${occurrence.id}"
             val rule = rules[occurrence.ruleId]
@@ -60,13 +60,31 @@ object Planning {
                 errors += "$label 到期日不符合固定收支週期"
             }
             if (occurrence.id != occurrenceId(occurrence.ruleId, occurrence.dueDate)) errors += "$label ID 不符合固定收支與到期日"
+            if (occurrence.transactionId != null && !usedIds.add(occurrence.transactionId)) {
+                errors += "$label 同一筆交易不可連結多個期次"
+            }
+            if (occurrence.status != OccurrenceStatus.LINKED && occurrence.link != null) {
+                errors += "$label 非連結紀錄不可指定交易快照"
+            }
+            if (occurrence.exemptType != null && (occurrence.status != OccurrenceStatus.SKIPPED ||
+                    occurrence.exemptType !in listOf(TransactionType.EXPENSE, TransactionType.INCOME))) {
+                errors += "$label 免付或免收類型不正確"
+            }
             when (occurrence.status) {
                 OccurrenceStatus.CONFIRMED -> if (occurrence.transactionId != transactionId(occurrence.ruleId, occurrence.dueDate)) {
                     errors += "$label 確認交易 ID 不正確"
                 }
                 OccurrenceStatus.SKIPPED -> if (occurrence.transactionId != null) errors += "$label 略過紀錄不可指定交易"
+                OccurrenceStatus.LINKED -> {
+                    val link = occurrence.link
+                    val paid = link?.let { parseDateOrNull(it.date) }
+                    if (occurrence.transactionId.isNullOrBlank() || link == null || link.accountId !in accounts ||
+                        link.type !in listOf(TransactionType.EXPENSE, TransactionType.INCOME) || link.amountMinor <= 0 ||
+                        date == null || paid == null || kotlin.math.abs(ChronoUnit.DAYS.between(date, paid)) > RecurringPayments.WINDOW_DAYS
+                    ) errors += "$label 既有交易連結不完整或日期超出範圍"
+                }
             }
-            // A confirmed transaction may later be edited or deleted; its occurrence remains processed.
+            // Later transaction edits, refunds or deletion must never trigger an automatic second payment.
         }
         if (data.budgets.map { it.month to it.major }.distinct().size != data.budgets.size) errors += "同月份與大分類的預算不可重複"
         data.budgets.forEach { budget ->
@@ -99,44 +117,14 @@ object Planning {
 
     /** A display limit only: unreturned dates remain pending and are never marked processed. */
     fun pending(snapshot: LedgerSnapshot, through: LocalDate, from: LocalDate? = null, limit: Int = 200): List<DueOccurrence> {
-        require(limit >= 0) { "顯示筆數不可小於零" }
-        requireDateRange(through)
-        from?.let(::requireDateRange)
         requireValid(snapshot)
-        if (limit == 0 || (from != null && from > through)) return emptyList()
-        val processed = snapshot.planning.occurrences.map { it.ruleId to it.dueDate }.toHashSet()
-        data class Cursor(val rule: RecurringRule, val dates: Iterator<LocalDate>, val date: LocalDate)
-        val queue = PriorityQueue(compareBy<Cursor> { it.date }.thenBy { it.rule.id })
-        fun advance(rule: RecurringRule, dates: Iterator<LocalDate>) {
-            while (dates.hasNext()) {
-                val date = dates.next()
-                if ((rule.id to date.toString()) !in processed) {
-                    queue.add(Cursor(rule, dates, date))
-                    return
-                }
-            }
-        }
-        snapshot.planning.rules.filter { it.active }.forEach { rule ->
-            advance(rule, scheduledDates(rule, from ?: LocalDate.parse(rule.startDate), through).iterator())
-        }
-        val result = mutableListOf<DueOccurrence>()
-        while (queue.isNotEmpty() && result.size < limit) {
-            val cursor = queue.remove()
-            result += DueOccurrence(cursor.rule, cursor.date.toString())
-            advance(cursor.rule, cursor.dates)
-        }
-        return result
+        return PlanningProjection(snapshot).due(through, from, limit)
     }
 
     /** Earliest unprocessed occurrence per active rule, without the pending-list display limit. */
     fun nextOccurrences(snapshot: LedgerSnapshot): Map<String, String> {
         requireValid(snapshot)
-        val processed = snapshot.planning.occurrences.map { it.ruleId to it.dueDate }.toHashSet()
-        return snapshot.planning.rules.filter { it.active }.mapNotNull { rule ->
-            scheduledDates(rule, LocalDate.parse(rule.startDate), lastDate)
-                .firstOrNull { (rule.id to it.toString()) !in processed }
-                ?.let { rule.id to it.toString() }
-        }.toMap()
+        return PlanningProjection(snapshot).nextOccurrences()
     }
 
     fun saveRule(snapshot: LedgerSnapshot, rule: RecurringRule): LedgerSnapshot {
@@ -177,9 +165,34 @@ object Planning {
             .copy(transactions = snapshot.transactions + transaction))
     }
 
+    /** Record a decision about an existing payment. Never edit or regenerate that transaction. */
+    fun link(
+        snapshot: LedgerSnapshot, item: DueOccurrence, review: RecurringMatch,
+        today: LocalDate = LocalDate.now(taipei)
+    ): LedgerSnapshot {
+        val rule = actionableRule(snapshot, item.rule.id, item.dueDate, today)
+        require(rule == item.rule) { "固定收支已變更，請重新核對本期。" }
+        require(review in RecurringPayments(snapshot, today).candidates(item)) {
+            "這筆交易已變更或無法連結，請重新選擇。"
+        }
+        val occurrence = RecurringOccurrence(
+            occurrenceId(rule.id, item.dueDate), rule.id, item.dueDate,
+            OccurrenceStatus.LINKED, review.transaction.id, review.link()
+        )
+        return checked(snapshot.withPlanning(snapshot.planning.copy(occurrences = snapshot.planning.occurrences + occurrence)))
+    }
+
+    fun unlink(snapshot: LedgerSnapshot, expected: RecurringOccurrence): LedgerSnapshot {
+        requireValid(snapshot)
+        require(expected.status == OccurrenceStatus.LINKED && expected in snapshot.planning.occurrences) {
+            "此期連結已變更，請重新核對。"
+        }
+        return checked(snapshot.withPlanning(snapshot.planning.copy(occurrences = snapshot.planning.occurrences - expected)))
+    }
+
     fun skip(snapshot: LedgerSnapshot, ruleId: String, dueDate: String, today: LocalDate = LocalDate.now(taipei)): LedgerSnapshot {
-        actionableRule(snapshot, ruleId, dueDate, today)
-        val occurrence = RecurringOccurrence(occurrenceId(ruleId, dueDate), ruleId, dueDate, OccurrenceStatus.SKIPPED)
+        val rule = actionableRule(snapshot, ruleId, dueDate, today)
+        val occurrence = RecurringOccurrence(occurrenceId(ruleId, dueDate), ruleId, dueDate, OccurrenceStatus.SKIPPED, exemptType = rule.type)
         return checked(snapshot.withPlanning(snapshot.planning.copy(occurrences = snapshot.planning.occurrences + occurrence)))
     }
 
@@ -362,7 +375,7 @@ object Planning {
         if (ids.any { it.isBlank() }) errors += "$label ID 不可空白"
         if (ids.distinct().size != ids.size) errors += "$label ID 不可重複"
     }
-    private fun requireDateRange(date: LocalDate) = require(date.year in 1..9999) { "日期必須介於 0001-01-01 與 9999-12-31" }
+    internal fun requireDateRange(date: LocalDate) = require(date.year in 1..9999) { "日期必須介於 0001-01-01 與 9999-12-31" }
     private fun parseDateOrNull(value: String): LocalDate? = runCatching {
         require(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(value))
         LocalDate.parse(value).also(::requireDateRange)

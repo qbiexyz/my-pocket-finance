@@ -51,7 +51,7 @@ internal class AnalysisReports(
             row("本月結餘", twd(totals.netMinor), asOf, "本月收入減淨支出")
             row("交割安全門檻", twd(thresholdMinor), asOf, "適用預設交割戶與期間有交割的銀行")
             row("本月固定支出", twd(fixed.totalMinor), asOf, "按到期月份，含相符待核對款")
-            row("本月固定已支付", twd(fixed.paidMinor), asOf, "已確認且交易仍在帳本")
+            row("本月固定已支付", twd(fixed.paidMinor), asOf, "按到期月，含已連結交易，扣除已入帳退款")
             row("本月固定尚待支付", twd(fixed.pendingMinor), asOf, "已排除疑似手填交易")
             row("本月固定相符待核對", twd(fixed.possibleManualMinor), asOf, "可能已手填或預登，尚未核對")
             row("下月預計固定支出", twd(next.totalMinor), asOf, "按下月實際排定期數")

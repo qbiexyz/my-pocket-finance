@@ -47,8 +47,14 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
     private val _backupHealth = MutableStateFlow(backup.health())
     val backupHealth = _backupHealth.asStateFlow()
     private val _backupStatus = MutableStateFlow(_backupHealth.value.details)
+    @Volatile private var listedGeneration: String? = null
+    private fun invalidateCloudList() {
+        _backupDetails.value = emptyMap()
+        _backupFiles.value = _backupFiles.value.filter { it == LOCAL_SAFETY }
+    }
     private fun refreshBackupStatus() {
         val health = backup.health()
+        if (listedGeneration != backup.archiveGeneration()) invalidateCloudList()
         _backupHealth.value = health
         _backupStatus.value = health.details
     }
@@ -143,11 +149,11 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
     }
 
     fun previewZip(uri: Uri? = null) = action {
-        try { preparePreview(if (uri == null) folderStore.readLatest() else folderStore.read(uri), true) }
+        try { preparePreview(if (uri == null) folderStore.readLatest() else folderStore.read(uri), true, "手機資料夾 ZIP") }
         finally { _folder.value = folderStore.status() }
     }
 
-    fun previewLocalVersion(name: String) = action { preparePreview(history.read(name), true) }
+    fun previewLocalVersion(name: String) = action { preparePreview(history.read(name), true, "App 內本機備份") }
 
     init {
         backup.schedule()
@@ -354,6 +360,8 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
     fun confirmRecurring(ruleId: String, dueDate: String, amountMinor: Long, transactionDate: String) = planningAction {
         Planning.confirm(it, ruleId, dueDate, amountMinor, transactionDate)
     }
+    fun linkRecurring(item: DueOccurrence, review: RecurringMatch) = planningAction { Planning.link(it, item, review) }
+    fun unlinkRecurring(occurrence: RecurringOccurrence) = planningAction { Planning.unlink(it, occurrence) }
     fun skipRecurring(ruleId: String, dueDate: String) = planningAction { Planning.skip(it, ruleId, dueDate) }
     fun undoSkipped(ruleId: String, dueDate: String) = planningAction { Planning.undoSkip(it, ruleId, dueDate) }
     fun saveBudget(budget: MonthlyBudget) = planningAction { Planning.saveBudget(it, budget) }
@@ -455,14 +463,30 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
     }
     fun backupNow() = cloudAction("正在備份到 pCloud") {
         backup.backupNow()
-        "帳本 ZIP 和財務分析.xlsx 已備份並驗證"
+        val success = "帳本 ZIP 和財務分析.xlsx 已備份並驗證"
+        try {
+            loadVersions()
+            success
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            invalidateCloudList()
+            "$success。版本清單尚未更新，請重新讀取。"
+        }
     }
-    fun refreshBackupFiles() = cloudAction("正在讀取雲端版本") {
+    fun refreshBackupFiles() = cloudAction("正在讀取雲端版本") { loadVersions() }
+
+    private suspend fun loadVersions(): String? {
         val local = if (safety.exists()) listOf(LOCAL_SAFETY) else emptyList()
+        val generation = backup.archiveGeneration()
         val files = if (backup.connected()) backup.listBackupDetails() else emptyList()
+        listedGeneration = generation
         _backupDetails.value = files.associateBy { it.name }
         _backupFiles.value = local + files.map { it.name }
-        if (files.isEmpty() && backup.connected()) "這個資料夾尚無可還原的 ZIP" else null
+        if (generation != backup.archiveGeneration()) {
+            invalidateCloudList()
+            return "備份已更新，請重新讀取版本"
+        }
+        return if (files.isEmpty() && backup.connected()) "這個資料夾尚無可還原的 ZIP" else null
     }
     fun refreshLocalSafetyCopy() = action {
         val local = if (safety.exists()) listOf(LOCAL_SAFETY) else emptyList()
@@ -470,12 +494,14 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
         if (local.isEmpty()) _message.value = "尚無本機安全副本；匯入或還原帳本前會自動保留。"
     }
     fun previewRemoteBackup(path: String) {
-        if (path == LOCAL_SAFETY) return action { preparePreview(safety.read(), true) }
+        if (path == LOCAL_SAFETY) return action { preparePreview(safety.read(), true, LOCAL_SAFETY) }
         cloudAction("正在驗證雲端備份") {
-            val data = backup.download(path)
+            val selected = requireNotNull(_backupDetails.value[path]) { "請重新讀取雲端版本" }
+            val data = try { backup.download(path, selected) }
+            catch (failure: CloudException) { invalidateCloudList(); throw failure }
             operations.withLock {
                 check(_pendingImport.value == null) { "已有其他還原預覽，請先完成或取消" }
-                preparePreview(data, true)
+                preparePreview(data, true, "pCloud · $path")
             }
             null
         }
@@ -492,11 +518,11 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
         val encrypted = readBounded(uri)
         try {
             val plain = BackupCrypto.decrypt(encrypted, chars)
-            try { preparePreview(LedgerJson.format.decodeFromString(plain.toString(Charsets.UTF_8)), true) }
+            try { preparePreview(LedgerJson.format.decodeFromString(plain.toString(Charsets.UTF_8)), true, "舊版加密檔 .mpf") }
             finally { plain.fill(0) }
         } finally { chars.fill('\u0000') }
     }
-    private suspend fun preparePreview(data: LedgerSnapshot, restore: Boolean) {
+    private suspend fun preparePreview(data: LedgerSnapshot, restore: Boolean, source: String = "JSON") {
         check(_pendingImport.value == null) { "已有其他還原預覽，請先完成或取消" }
         val errors = Ledger.validate(data)
         require(errors.isEmpty()) { errors.take(5).joinToString("\n") }
@@ -515,7 +541,7 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
         fun summary(accountDetails: String) = "${incoming.transactions.size} 筆交易 · ${incoming.accounts.size} 個帳戶 · ${incoming.categories.size} 個分類\n\n$accountDetails\n\n$planningSummary\n$trashSummary$investmentSummary\n\n確認後${if (restore) "替換目前帳本" else "匯入完整帳本"}；原帳本先保存為本機加密安全副本。"
         _message.value = null
         _pendingImport.value = ImportPreview(summary(accounts), restore, summary("帳戶餘額已隱藏"),
-            if (restore) RestoreComparison.describe(before, incoming) else null)
+            if (restore) "來源　$source\n" + RestoreComparison.describe(before, incoming) else null)
     }
     fun confirmImport() = action {
         val data = requireNotNull(candidate) { "請先預覽檔案" }
@@ -523,7 +549,7 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
         repository.replace(data, !preview.isRestore, previewCurrent, safety::save)
         candidate = null; previewCurrent = null; _pendingImport.value = null
         startClosingPrices()
-        _message.value = "${if (preview.isRestore) "還原" else "匯入"}完成，筆數、金額、分類與餘額讀回核對通過"
+        _message.value = if (preview.isRestore) RESTORED else "匯入完成，筆數、金額、分類與餘額讀回核對通過"
         backup.enqueueCatchUp()
         reminders.enqueueCheck()
     }
@@ -541,5 +567,8 @@ class FinanceViewModel @JvmOverloads constructor(application: Application, priva
             output.toByteArray()
         } ?: error("無法讀取檔案")
     }
-    companion object { const val LOCAL_SAFETY = "本機：上次匯入／還原前的安全副本" }
+    companion object {
+        const val LOCAL_SAFETY = "本機：上次匯入／還原前的安全副本"
+        const val RESTORED = "還原完成，筆數、金額、分類與餘額讀回核對通過"
+    }
 }
